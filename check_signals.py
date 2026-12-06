@@ -53,6 +53,8 @@ def in_cooldown(last: dict | None, label: str, candle_time: pd.Timestamp) -> boo
     以 K 棒時間而非執行當下的時間比較:排程延遲 20–30 分鐘時,
     冷卻邊界仍落在固定的 K 棒上,與回溯模擬的結果一致。
     """
+    if config.ALERT_COOLDOWN_HOURS <= 0:
+        return False   # 0 表示關閉冷卻
     if not last or last.get("label") != label:
         return False
     elapsed = candle_time - pd.Timestamp(last["time"])
