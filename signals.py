@@ -35,18 +35,26 @@ def evaluate(
     改用已收盤 K 棒後,訊號在該根 K 棒期間保持穩定,也與量能規則的基準一致。
     """
     latest = df.iloc[-2]   # 最後一根已收盤 K 棒
-    prev = df.iloc[-3]     # 再前一根,供 MACD 判斷是否發生穿越
+    prev = df.iloc[-3]     # 再前一根,供 RSI、MACD、布林判斷是否發生穿越
 
     score = 0
     reasons = []
 
-    # RSI 超賣/超買
-    if latest["rsi"] < config.RSI_OVERSOLD:
+    # RSI 超賣回升/超買回落:只在 RSI 穿回 30/70 的那根 K 棒給分。
+    # 早期用「RSI < 30 就 +1」的狀態型寫法,在單邊急跌時 RSI 會連續多根停在
+    # 超賣區,這個 +1 持續抵銷 EMA、Chandelier Exit 的空方分數 —— 跌得越兇
+    # 分數越接近中性;反彈時 RSI 一離開超賣區,+1 消失,分數反而變得更空。
+    # 改成穿越事件後,逆勢規則只在動能真的轉向時發言。
+    if prev["rsi"] < config.RSI_OVERSOLD <= latest["rsi"]:
         score += 1
-        reasons.append(f"RSI={latest['rsi']:.1f} 低於 {config.RSI_OVERSOLD}(超賣)")
-    elif latest["rsi"] > config.RSI_OVERBOUGHT:
+        reasons.append(
+            f"RSI 超賣回升({prev['rsi']:.1f} → {latest['rsi']:.1f},穿回 {config.RSI_OVERSOLD})"
+        )
+    elif prev["rsi"] > config.RSI_OVERBOUGHT >= latest["rsi"]:
         score -= 1
-        reasons.append(f"RSI={latest['rsi']:.1f} 高於 {config.RSI_OVERBOUGHT}(超買)")
+        reasons.append(
+            f"RSI 超買回落({prev['rsi']:.1f} → {latest['rsi']:.1f},跌回 {config.RSI_OVERBOUGHT})"
+        )
 
     # MACD 黃金/死亡交叉
     golden_cross = prev["macd"] < prev["macd_signal"] and latest["macd"] > latest["macd_signal"]
@@ -70,13 +78,14 @@ def evaluate(
             f"價格跌破 EMA{config.EMA_FAST} 且 EMA{config.EMA_FAST} < EMA{config.EMA_SLOW}(空頭排列)"
         )
 
-    # 布林通道
-    if latest["close"] <= latest["bb_lower"]:
+    # 布林通道:收盤從通道外收回通道內才給分,理由同 RSI ——
+    # 急跌時價格會沿著下軌走,「碰到下軌就 +1」會一路抵銷趨勢規則。
+    if prev["close"] <= prev["bb_lower"] and latest["close"] > latest["bb_lower"]:
         score += 1
-        reasons.append("價格觸及/低於布林通道下軌")
-    elif latest["close"] >= latest["bb_upper"]:
+        reasons.append("價格由布林下軌外收回通道內")
+    elif prev["close"] >= prev["bb_upper"] and latest["close"] < latest["bb_upper"]:
         score -= 1
-        reasons.append("價格觸及/高於布林通道上軌")
+        reasons.append("價格由布林上軌外收回通道內")
 
     # Chandelier Exit:ATR 移動停損所判定的趨勢狀態。
     # 這是狀態型規則,恆為 ±1(不會是 0),與其他「條件成立才給分」的規則不同。

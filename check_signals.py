@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 
+import pandas as pd
+
 import config
 import data_fetcher
 import indicators
@@ -19,19 +21,42 @@ import signals
 STATE_FILE = Path(".alert_state.json")
 
 
-def load_state() -> dict[str, str]:
-    if STATE_FILE.exists():
-        try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return {}
-    return {}
+def load_state() -> dict:
+    """讀取狀態檔,回傳 {"active": {標的: 標籤}, "last_alert": {標的: {label, time}}}。
+
+    active     目前達門檻的標籤,用來判斷訊號是否改變(未達門檻即移除)
+    last_alert 最近一次實際送出的通知,未達門檻也保留,供冷卻時間判斷
+
+    舊版狀態檔只有 {標的: 標籤} 一層,讀到時視為 active,last_alert 為空。
+    """
+    if not STATE_FILE.exists():
+        return {"active": {}, "last_alert": {}}
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {"active": {}, "last_alert": {}}
+    if "active" not in data:
+        return {"active": data, "last_alert": {}}
+    data.setdefault("last_alert", {})
+    return data
 
 
-def save_state(state: dict[str, str]) -> None:
+def save_state(state: dict) -> None:
     STATE_FILE.write_text(
         json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+
+def in_cooldown(last: dict | None, label: str, candle_time: pd.Timestamp) -> bool:
+    """同一標籤在冷卻時間內已通知過則回傳 True。反方向的標籤不受限制。
+
+    以 K 棒時間而非執行當下的時間比較:排程延遲 20–30 分鐘時,
+    冷卻邊界仍落在固定的 K 棒上,與回溯模擬的結果一致。
+    """
+    if not last or last.get("label") != label:
+        return False
+    elapsed = candle_time - pd.Timestamp(last["time"])
+    return elapsed < pd.Timedelta(hours=config.ALERT_COOLDOWN_HOURS)
 
 
 def build_message(alerts: list[tuple[str, dict]]) -> str:
@@ -52,8 +77,11 @@ def build_message(alerts: list[tuple[str, dict]]) -> str:
 
 def main() -> None:
     state = load_state()
-    new_state: dict[str, str] = {}
+    active: dict[str, str] = state["active"]
+    last_alert: dict[str, dict] = state["last_alert"]
+    new_active: dict[str, str] = {}
     alerts: list[tuple[str, dict]] = []
+    dry_run = os.environ.get("DRY_RUN") == "1"
 
     # 只檢查會通知的標的,其餘標的僅在儀表板顯示,不必在此耗用 API 呼叫
     results = data_fetcher.fetch_all(config.ALERT_SYMBOLS)
@@ -61,8 +89,8 @@ def main() -> None:
         if isinstance(result, Exception):
             print(f"{symbol} 抓取失敗:{result}")
             # 抓取失敗時保留舊狀態,避免下次誤判為「訊號改變」
-            if symbol in state:
-                new_state[symbol] = state[symbol]
+            if symbol in active:
+                new_active[symbol] = active[symbol]
             continue
 
         df = indicators.add_indicators(result)
@@ -71,14 +99,27 @@ def main() -> None:
         print(f"{symbol} {ev['label']}(分數 {ev['score']})")
 
         if abs(ev["score"]) >= config.ALERT_MIN_SCORE:
-            new_state[symbol] = ev["label"]
-            if state.get(symbol) != ev["label"]:
-                alerts.append((symbol, ev))
-        # 未達門檻的幣種不寫入 new_state,等於清除記錄,
-        # 之後若再次觸發同樣訊號仍會通知
+            # 冷卻中被擋下的訊號同樣記入 active:之後只要分數持續達門檻
+            # 就不算「改變」,冷卻結束也不會補發。需先跌破門檻再回來才會再通知。
+            new_active[symbol] = ev["label"]
+            if active.get(symbol) != ev["label"]:
+                if in_cooldown(last_alert.get(symbol), ev["label"], ev["candle_time"]):
+                    print(f"　{symbol} 在 {config.ALERT_COOLDOWN_HOURS} 小時冷卻內已通知過「{ev['label']}」,略過")
+                else:
+                    alerts.append((symbol, ev))
+        # 未達門檻的標的不寫入 active,等於清除記錄,
+        # 之後若再次觸發同樣訊號,冷卻結束後仍會通知
+
+    new_last_alert = dict(last_alert)
+    for symbol, ev in alerts:
+        new_last_alert[symbol] = {"label": ev["label"], "time": ev["candle_time"].isoformat()}
+    new_state = {"active": new_active, "last_alert": new_last_alert}
 
     if not alerts:
-        save_state(new_state)
+        if dry_run:
+            print("(DRY_RUN 模式,不寫入狀態)")
+        else:
+            save_state(new_state)
         print("沒有新的訊號變化,不發送通知")
         return
 
@@ -86,7 +127,7 @@ def main() -> None:
     print("發送通知:")
     print(message)
 
-    if os.environ.get("DRY_RUN") == "1":
+    if dry_run:
         print("(DRY_RUN 模式,略過實際發送,不寫入狀態)")
         return
 
