@@ -76,6 +76,53 @@ def fetch_ohlcv(
     return df
 
 
+HISTORY_ENDPOINT = "https://www.okx.com/api/v5/market/history-candles"
+HISTORY_PAGE_SIZE = 100  # history-candles 每次最多回傳 100 根
+
+
+def fetch_history(symbol: str, timeframe: str, bars: int) -> pd.DataFrame:
+    """往回翻頁抓取較長的歷史 K 線,供回測使用。
+
+    candles 端點最多只給最近 300 根,回測需要更長的期間,改用 history-candles
+    以 after(早於此時間戳)逐頁往回抓。標的上市不久時,實際根數會少於 bars。
+    """
+    rows: list = []
+    after = None
+    while len(rows) < bars:
+        params = {
+            "instId": to_inst_id(symbol),
+            "bar": to_bar(timeframe),
+            "limit": HISTORY_PAGE_SIZE,
+        }
+        if after:
+            params["after"] = after
+        response = requests.get(HISTORY_ENDPOINT, params=params, timeout=15)
+        if not response.ok:
+            raise RuntimeError(f"OKX API 回應 {response.status_code}:{response.text[:200]}")
+        payload = response.json()
+        if payload.get("code") != "0":
+            raise RuntimeError(f"OKX API 錯誤:{payload.get('msg') or payload}")
+        page = payload.get("data") or []
+        if not page:
+            break
+        rows.extend(page)
+        after = page[-1][0]
+    if not rows:
+        raise RuntimeError(f"OKX 沒有回傳 {symbol} 的歷史 K 線")
+
+    df = pd.DataFrame(
+        [row[:6] for row in reversed(rows[:bars])],
+        columns=["timestamp", "open", "high", "low", "close", "volume"],
+    )
+    df["timestamp"] = (
+        pd.to_datetime(df["timestamp"].astype("int64"), unit="ms", utc=True)
+        .dt.tz_convert(config.DISPLAY_TIMEZONE)
+    )
+    for col in ["open", "high", "low", "close", "volume"]:
+        df[col] = df[col].astype(float)
+    return df.drop_duplicates("timestamp").reset_index(drop=True)
+
+
 def fetch_all(symbols: list[str]) -> dict[str, pd.DataFrame | Exception]:
     """依序抓取多個標的,單一標的失敗不影響其他,回傳 {symbol: DataFrame 或 Exception}。"""
     results: dict[str, pd.DataFrame | Exception] = {}

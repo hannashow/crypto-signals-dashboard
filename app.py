@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import backtest
 import config
 import data_fetcher
 import formatting
@@ -261,6 +262,28 @@ def load_indicators(symbol: str, timeframe: str) -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def load_backtest(symbol: str, timeframe: str) -> pd.DataFrame:
+    # 抓上千根歷史 K 線並逐根重算,約 15–30 秒,快取久一點
+    return backtest.score_history(symbol, timeframe)
+
+
+def verdict(hit: float | None, base: float | None, n: int) -> str:
+    """把「方向對的比例 vs 隨便挑」翻成一句白話。"""
+    if hit is None or base is None or n == 0:
+        return "還沒有結果"
+    diff = hit - base
+    if diff >= 5:
+        text = f"比隨便挑好 {diff:.0f} 個百分點"
+    elif diff <= -5:
+        text = f"比隨便挑差 {-diff:.0f} 個百分點"
+    else:
+        text = "和隨便挑差不多"
+    if n < 30:
+        text += f"(只有 {n} 次,可能只是運氣)"
+    return text
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_zones(symbol: str, price: float) -> list:
     # 日線區間變動遠慢於 1 小時訊號,快取時間拉長
@@ -476,3 +499,107 @@ if evaluations:
             else:
                 st.caption("沒有。")
             st.caption("以上只描述已發生的事件與現在離條件的距離,不計分,也不代表接下來會發生。")
+
+st.subheader("訊號對答案(回測)")
+st.caption(
+    "用過去的 K 線逐根重算分數(和上方訊號、LINE 通知同一套規則),看分數出現之後價格實際怎麼走,"
+    "並和「全部 K 棒」對照。好的壞的都列出來,不挑選。"
+)
+bt_symbol = st.selectbox(
+    "選一個標的開始計算",
+    config.SYMBOLS,
+    index=None,
+    placeholder="選擇標的(抓歷史資料並重算,約 15–30 秒)",
+    key="bt_symbol",
+)
+if bt_symbol:
+    try:
+        with st.spinner(f"抓取 {bt_symbol} {timeframe} 歷史 K 線並逐根重算分數中..."):
+            hist = load_backtest(bt_symbol, timeframe)
+    except Exception as exc:
+        st.error(f"{bt_symbol} 回測失敗:{exc}")
+        hist = None
+
+    if hist is not None and hist.empty:
+        st.info(f"{bt_symbol} 在 {timeframe} 的歷史 K 線太少,不足 {config.BACKTEST_WARMUP} 根暖機期,無法回測。")
+    if hist is not None and not hist.empty:
+        horizons = config.BACKTEST_HORIZONS[timeframe]
+        st.caption(
+            f"{bt_symbol}｜{timeframe}｜{hist['time'].iloc[0]:%Y-%m-%d} ~ "
+            f"{hist['time'].iloc[-1]:%Y-%m-%d %H:%M}(台灣時間),共 {len(hist):,} 根已收盤 K 棒"
+        )
+
+        alerts = backtest.simulate_alerts(hist, timeframe)
+        summary = backtest.alert_summary(alerts, hist, timeframe)
+        alert_kind = " LINE 通知" if timeframe == config.TIMEFRAME else "強烈訊號"
+
+        st.markdown(f"**模擬{alert_kind}:方向對了幾次**")
+        _, last_title = horizons[-1]
+        for name, row in summary.iterrows():
+            hit = row[f"{last_title} 方向對"]
+            base = row[f"{last_title} 隨便挑"]
+            hit = None if pd.isna(hit) else float(hit)
+            base = None if pd.isna(base) else float(base)
+            st.markdown(
+                f"- {name} {int(row['次數'])} 次,{last_title}方向對 "
+                f"{'—' if hit is None else f'{hit:.0f}%'}"
+                f"(隨便挑一根往同方向:{'—' if base is None else f'{base:.0f}%'}):"
+                + verdict(hit, base, int(row[f"{last_title} 已有結果"]))
+            )
+        pct_cols = [c for c in summary.columns if c.endswith(("方向對", "隨便挑"))]
+        ret_cols = [c for c in summary.columns if c.endswith("順向中位數")]
+        st.dataframe(
+            summary.style.format("{:.0f}%", subset=pct_cols, na_rep="—")
+            .format("{:+.2f}%", subset=ret_cols, na_rep="—"),
+            use_container_width=True,
+        )
+        st.caption(
+            (
+                f"依 LINE 通知的規則模擬:分數絕對值 ≥ {config.ALERT_MIN_SCORE}、標籤和上次不同、"
+                f"只在台灣 08:00–23:59 檢查"
+                + (f"、冷卻 {config.ALERT_COOLDOWN_HOURS} 小時" if config.ALERT_COOLDOWN_HOURS > 0 else "")
+                + "。"
+                if timeframe == config.TIMEFRAME
+                else f"{timeframe} 沒有實際通知,這裡把分數絕對值 ≥ {config.ALERT_MIN_SCORE} 且標籤改變的那根當作一次訊號。"
+            )
+            + "「方向對」是做多之後漲、做空之後跌;「隨便挑」是同期間全部 K 棒之後往同方向走的比例;"
+            "「順向中位數」是往訊號方向的漲跌,正的代表賺。"
+        )
+
+        st.markdown("**各標籤出現之後的漲跌**")
+        stats = backtest.label_stats(hist, timeframe)
+        st.dataframe(
+            stats.style.format("{:+.2f}%", subset=[c for c in stats.columns if c.endswith("中位數")], na_rep="—")
+            .format("{:.1f}%", subset=[c for c in stats.columns if c.endswith("上漲比例")], na_rep="—"),
+            use_container_width=True,
+        )
+        st.caption(
+            "每一根 K 棒都算一次,連續多根同一標籤時樣本彼此重疊,次數會比獨立事件多。"
+            "看法是和最後一列「全部 K 棒」比:做多標籤的上漲比例要明顯較高、做空標籤要明顯較低,"
+            "才代表標籤對方向有幫助;差不多就代表和隨便挑一樣。"
+        )
+
+        with st.expander(f"每一次模擬{alert_kind}({len(alerts)} 次,新到舊)"):
+            if alerts.empty:
+                st.caption("這段期間沒有。")
+            else:
+                table = pd.DataFrame(
+                    {
+                        "時間": alerts["time"].dt.strftime("%Y-%m-%d %H:%M"),
+                        "訊號": alerts["label"],
+                        "分數": alerts["score"],
+                        "收盤價": alerts["close"].map(formatting.format_price),
+                    }
+                )
+                for bars, title in horizons:
+                    signed = alerts[f"ret_{bars}"] * alerts["direction"] * 100
+                    table[f"{title}(順向)"] = signed.map(
+                        lambda v: "等結果" if pd.isna(v) else f"{v:+.2f}%"
+                    )
+                st.dataframe(table.iloc[::-1].set_index("時間"), use_container_width=True)
+
+        st.caption(
+            "限制:期間只涵蓋最近一段行情,結果會隨行情改變;壓力支撐只用當時已收完的日線,"
+            "Chandelier Exit 的狀態和起算點有關,與實盤(只抓 200 根)在少數 K 棒會不同;"
+            "沒有扣手續費與滑價。過去的結果不代表之後也會這樣。"
+        )
