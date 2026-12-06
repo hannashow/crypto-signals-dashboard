@@ -450,3 +450,29 @@ if evaluations:
             st.markdown("**觸發條件**")
             for reason in ev["reasons"]:
                 st.markdown(f"- {reason}")
+
+            # RSI、MACD、布林只在穿越那一根給分,下一根分數就歸零。
+            # 這兩份清單補上「剛發生過」與「快要發生」,只供參考、不計分。
+            status = signals.condition_status(indicator_dfs[symbol])
+            arrow = {1: ":green[▲]", -1: ":red[▼]"}
+
+            st.markdown(f"**最近觸發、仍成立**(近 {config.CONDITION_LOOKBACK} 根)")
+            if status["recent"]:
+                for item in status["recent"]:
+                    st.markdown(
+                        f"- {arrow[item['direction']]} {item['name']}:"
+                        f"{item['bars_ago']} 根前({item['time']:%m-%d %H:%M})觸發,"
+                        f"{formatting.format_price(item['trigger_price'])} → "
+                        f"{formatting.format_price(ev['price'])}"
+                        f"({item['change_pct']:+.2f}%),之後每一根都仍成立"
+                    )
+            else:
+                st.caption("沒有。觸發後仍成立的事件才會列出,中途失效的不列。")
+
+            st.markdown("**接近、但還沒觸發**")
+            if status["near"]:
+                for item in status["near"]:
+                    st.markdown(f"- {arrow[item['direction']]} {item['text']}")
+            else:
+                st.caption("沒有。")
+            st.caption("以上只描述已發生的事件與現在離條件的距離,不計分,也不代表接下來會發生。")

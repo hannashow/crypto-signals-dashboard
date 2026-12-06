@@ -19,6 +19,137 @@ def _label_for_score(score: int) -> str:
     return "強烈做空"
 
 
+# 事件型規則:只在穿越發生的那一根給分。名稱依序為 (+1 事件, −1 事件)。
+EVENT_RULES = {
+    "rsi": ("RSI 超賣回升", "RSI 超買回落"),
+    "macd": ("MACD 黃金交叉", "MACD 死亡交叉"),
+    "bb": ("收回布林下軌", "收回布林上軌"),
+}
+
+
+def rule_events(df: pd.DataFrame) -> pd.DataFrame:
+    """逐根判斷三條事件型規則,回傳欄位 rsi / macd / bb,值為 +1、−1 或 0。
+
+    evaluate() 計分與 condition_status() 的「最近觸發」共用這份定義,
+    兩邊對「什麼算觸發」的判斷才不會分歧。
+    """
+    rsi, prev_rsi = df["rsi"], df["rsi"].shift(1)
+    macd, sig = df["macd"], df["macd_signal"]
+    close, prev_close = df["close"], df["close"].shift(1)
+
+    def signed(up: pd.Series, down: pd.Series) -> pd.Series:
+        return up.astype(int) - (down & ~up).astype(int)
+
+    return pd.DataFrame(
+        {
+            "rsi": signed(
+                (prev_rsi < config.RSI_OVERSOLD) & (rsi >= config.RSI_OVERSOLD),
+                (prev_rsi > config.RSI_OVERBOUGHT) & (rsi <= config.RSI_OVERBOUGHT),
+            ),
+            "macd": signed(
+                (macd.shift(1) < sig.shift(1)) & (macd > sig),
+                (macd.shift(1) > sig.shift(1)) & (macd < sig),
+            ),
+            "bb": signed(
+                (prev_close <= df["bb_lower"].shift(1)) & (close > df["bb_lower"]),
+                (prev_close >= df["bb_upper"].shift(1)) & (close < df["bb_upper"]),
+            ),
+        },
+        index=df.index,
+    )
+
+
+def _still_holds(rule: str, direction: int, row: pd.Series) -> bool:
+    """事件觸發後,對應的狀態到最新一根是否仍成立。"""
+    if rule == "rsi":
+        return row["rsi"] >= config.RSI_OVERSOLD if direction == 1 else row["rsi"] <= config.RSI_OVERBOUGHT
+    if rule == "macd":
+        return row["macd"] > row["macd_signal"] if direction == 1 else row["macd"] < row["macd_signal"]
+    return row["close"] > row["bb_lower"] if direction == 1 else row["close"] < row["bb_upper"]
+
+
+def condition_status(df: pd.DataFrame, lookback: int | None = None) -> dict:
+    """事件型規則只在穿越那一根給分,分數因此看不出「剛發生過」與「快要發生」。
+    這裡補上兩份清單,只供顯示、不計分:
+
+    recent  近 lookback 根內最近一次觸發、之後每一根都仍成立的事件
+            (最新一根本身觸發的不列,那一根已列在判斷理由中;中途失效過
+            的也不列,例如 RSI 超賣回升後又跌回 30 以下)
+    near    尚未觸發、但正處於觸發前狀態的規則,例如 RSI 仍在 30 以下
+
+    與 evaluate() 相同,一律以最後一根已收盤 K 棒為基準。
+    """
+    lookback = lookback or config.CONDITION_LOOKBACK
+    closed = df.iloc[:-1]
+    events = rule_events(closed)
+    latest = closed.iloc[-1]
+
+    recent = []
+    for rule, names in EVENT_RULES.items():
+        # 含最新一根一起找:最新一根若又觸發,較舊的那次已被取代
+        hits = events[rule].iloc[-(lookback + 1):]
+        hits = hits[hits != 0]
+        if hits.empty:
+            continue
+        idx = hits.index[-1]
+        direction = int(hits.iloc[-1])
+        pos = closed.index.get_loc(idx)
+        bars_ago = len(closed) - 1 - pos
+        if bars_ago == 0:
+            continue
+        if not all(_still_holds(rule, direction, row) for _, row in closed.iloc[pos:].iterrows()):
+            continue
+        trigger = closed.loc[idx]
+        recent.append(
+            {
+                "name": names[0] if direction == 1 else names[1],
+                "direction": direction,
+                "bars_ago": bars_ago,
+                "time": trigger["timestamp"],
+                "trigger_price": float(trigger["close"]),
+                "change_pct": (latest["close"] / trigger["close"] - 1) * 100,
+            }
+        )
+    recent.sort(key=lambda item: item["bars_ago"])
+
+    near = []
+    rsi = latest["rsi"]
+    if rsi < config.RSI_OVERSOLD:
+        near.append(
+            {"direction": 1, "text": f"RSI {rsi:.1f},在 {config.RSI_OVERSOLD} 以下"
+             f"(回到 {config.RSI_OVERSOLD} 以上就符合「RSI 超賣回升」)"}
+        )
+    elif rsi > config.RSI_OVERBOUGHT:
+        near.append(
+            {"direction": -1, "text": f"RSI {rsi:.1f},在 {config.RSI_OVERBOUGHT} 以上"
+             f"(跌回 {config.RSI_OVERBOUGHT} 以下就符合「RSI 超買回落」)"}
+        )
+
+    if latest["close"] <= latest["bb_lower"]:
+        near.append(
+            {"direction": 1, "text": f"收盤在布林下軌 {formatting.format_price(latest['bb_lower'])} 以下"
+             "(收回下軌以上就符合「收回布林下軌」)"}
+        )
+    elif latest["close"] >= latest["bb_upper"]:
+        near.append(
+            {"direction": -1, "text": f"收盤在布林上軌 {formatting.format_price(latest['bb_upper'])} 以上"
+             "(收回上軌以下就符合「收回布林上軌」)"}
+        )
+
+    # MACD 與訊號線的差距連續縮小,代表兩線正在靠近;只描述距離,不預測會不會交叉
+    gap = (closed["macd"] - closed["macd_signal"]).iloc[-4:]
+    if len(gap) == 4 and gap.notna().all() and ((gap > 0).all() or (gap < 0).all()):
+        if (gap.abs().diff().iloc[1:] < 0).all():
+            below = gap.iloc[-1] < 0
+            near.append(
+                {"direction": 1 if below else -1,
+                 "text": f"MACD 在訊號線{'下' if below else '上'}方,兩線差距連續 3 根縮小"
+                 f"(由{'下往上' if below else '上往下'}穿越就符合「MACD {'黃金' if below else '死亡'}交叉」)"}
+            )
+
+    return {"recent": recent, "near": near}
+
+
 def evaluate(
     df: pd.DataFrame,
     symbol: str | None = None,
@@ -35,7 +166,8 @@ def evaluate(
     改用已收盤 K 棒後,訊號在該根 K 棒期間保持穩定,也與量能規則的基準一致。
     """
     latest = df.iloc[-2]   # 最後一根已收盤 K 棒
-    prev = df.iloc[-3]     # 再前一根,供 RSI、MACD、布林判斷是否發生穿越
+    prev = df.iloc[-3]     # 再前一根,供理由文字顯示穿越前的數值
+    events = rule_events(df.iloc[-3:-1]).iloc[-1]
 
     score = 0
     reasons = []
@@ -45,24 +177,22 @@ def evaluate(
     # 超賣區,這個 +1 持續抵銷 EMA、Chandelier Exit 的空方分數 —— 跌得越兇
     # 分數越接近中性;反彈時 RSI 一離開超賣區,+1 消失,分數反而變得更空。
     # 改成穿越事件後,逆勢規則只在動能真的轉向時發言。
-    if prev["rsi"] < config.RSI_OVERSOLD <= latest["rsi"]:
+    if events["rsi"] == 1:
         score += 1
         reasons.append(
             f"RSI 超賣回升({prev['rsi']:.1f} → {latest['rsi']:.1f},穿回 {config.RSI_OVERSOLD})"
         )
-    elif prev["rsi"] > config.RSI_OVERBOUGHT >= latest["rsi"]:
+    elif events["rsi"] == -1:
         score -= 1
         reasons.append(
             f"RSI 超買回落({prev['rsi']:.1f} → {latest['rsi']:.1f},跌回 {config.RSI_OVERBOUGHT})"
         )
 
     # MACD 黃金/死亡交叉
-    golden_cross = prev["macd"] < prev["macd_signal"] and latest["macd"] > latest["macd_signal"]
-    death_cross = prev["macd"] > prev["macd_signal"] and latest["macd"] < latest["macd_signal"]
-    if golden_cross:
+    if events["macd"] == 1:
         score += 1
         reasons.append("MACD 黃金交叉(MACD 線由下往上穿越訊號線)")
-    elif death_cross:
+    elif events["macd"] == -1:
         score -= 1
         reasons.append("MACD 死亡交叉(MACD 線由上往下穿越訊號線)")
 
@@ -80,10 +210,10 @@ def evaluate(
 
     # 布林通道:收盤從通道外收回通道內才給分,理由同 RSI ——
     # 急跌時價格會沿著下軌走,「碰到下軌就 +1」會一路抵銷趨勢規則。
-    if prev["close"] <= prev["bb_lower"] and latest["close"] > latest["bb_lower"]:
+    if events["bb"] == 1:
         score += 1
         reasons.append("價格由布林下軌外收回通道內")
-    elif prev["close"] >= prev["bb_upper"] and latest["close"] < latest["bb_upper"]:
+    elif events["bb"] == -1:
         score -= 1
         reasons.append("價格由布林上軌外收回通道內")
 
