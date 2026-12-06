@@ -13,6 +13,7 @@ import pandas as pd
 
 import config
 import data_fetcher
+import formatting
 import indicators
 import levels
 import notifier
@@ -61,17 +62,40 @@ def in_cooldown(last: dict | None, label: str, candle_time: pd.Timestamp) -> boo
     return elapsed < pd.Timedelta(hours=config.ALERT_COOLDOWN_HOURS)
 
 
-def build_message(alerts: list[tuple[str, dict]]) -> str:
+def format_zone_lines(zones: list, price: float) -> list[str]:
+    """把下方最近的支撐、上方最近的壓力各寫成一行,附距收盤價的百分比。
+
+    和儀表板 K 線圖畫的是同一組區間(levels.nearest_pair),
+    收到通知後打開圖表看到的位置會一致。
+    """
+    support, resistance = levels.nearest_pair(zones, price)
+
+    def describe(zone, kind: str) -> str:
+        if zone is None:
+            return f"　{kind} —"
+        band = f"{formatting.format_price(zone.low)}~{formatting.format_price(zone.high)}"
+        pct = (zone.center - price) / price * 100
+        return f"　{kind} {band}({pct:+.1f}%,測試 {zone.touches} 次)"
+
+    return [describe(resistance, "壓力"), describe(support, "支撐")]
+
+
+def build_message(alerts: list[tuple[str, dict, list]]) -> str:
     lines = [f"📊 Market Signal Radar({config.TIMEFRAME})", ""]
-    for symbol, ev in alerts:
+    for symbol, ev, zones in alerts:
         arrow = "🟢" if ev["score"] > 0 else "🔴"
         lines.append(f"{arrow} {symbol} — {ev['label']}(分數 {ev['score']})")
-        lines.append(f"　收盤 {ev['price']:.4f}｜RSI {ev['rsi']:.1f}")
+        lines.append(f"　收盤 {formatting.format_price(ev['price'])}｜RSI {ev['rsi']:.1f}")
+        lines.extend(format_zone_lines(zones, ev["price"]))
         for reason in ev["reasons"]:
             lines.append(f"　· {reason}")
         lines.append("")
     # 標明訊號基準,避免收到通知後看到即時價不同而困惑
     candle_time = alerts[0][1]["candle_time"]
+    # 支撐壓力取自日線,與訊號時框不同,註明以免誤會
+    lines.append(
+        f"支撐壓力為日線區間,% 為距收盤價;— 表示 {config.SR_MAX_DISTANCE_PCT:g}% 內沒有明顯區間"
+    )
     lines.append(f"依據 {candle_time:%m-%d %H:%M} 收盤 K 棒(台灣時間)")
     lines.append("僅供參考,非投資建議")
     return "\n".join(lines)
@@ -82,7 +106,7 @@ def main() -> None:
     active: dict[str, str] = state["active"]
     last_alert: dict[str, dict] = state["last_alert"]
     new_active: dict[str, str] = {}
-    alerts: list[tuple[str, dict]] = []
+    alerts: list[tuple[str, dict, list]] = []
     dry_run = os.environ.get("DRY_RUN") == "1"
 
     # 只檢查會通知的標的,其餘標的僅在儀表板顯示,不必在此耗用 API 呼叫
@@ -108,12 +132,12 @@ def main() -> None:
                 if in_cooldown(last_alert.get(symbol), ev["label"], ev["candle_time"]):
                     print(f"　{symbol} 在 {config.ALERT_COOLDOWN_HOURS} 小時冷卻內已通知過「{ev['label']}」,略過")
                 else:
-                    alerts.append((symbol, ev))
+                    alerts.append((symbol, ev, zones))
         # 未達門檻的標的不寫入 active,等於清除記錄,
         # 之後若再次觸發同樣訊號,冷卻結束後仍會通知
 
     new_last_alert = dict(last_alert)
-    for symbol, ev in alerts:
+    for symbol, ev, _ in alerts:
         new_last_alert[symbol] = {"label": ev["label"], "time": ev["candle_time"].isoformat()}
     new_state = {"active": new_active, "last_alert": new_last_alert}
 
