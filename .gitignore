@@ -4,3 +4,4 @@ __pycache__/
 venv/
 .streamlit/secrets.toml
 .alert_state.json
+.trade_state.json

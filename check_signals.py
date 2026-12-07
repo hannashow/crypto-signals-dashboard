@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import auto_trader
 import config
 import data_fetcher
 import formatting
@@ -109,8 +110,10 @@ def main() -> None:
     alerts: list[tuple[str, dict, list]] = []
     dry_run = os.environ.get("DRY_RUN") == "1"
 
-    # 只檢查會通知的標的,其餘標的僅在儀表板顯示,不必在此耗用 API 呼叫
-    results = data_fetcher.fetch_all(config.ALERT_SYMBOLS)
+    # 只檢查會通知或自動交易的標的,其餘標的僅在儀表板顯示,不必在此耗用 API 呼叫
+    watch = list(dict.fromkeys(config.ALERT_SYMBOLS + config.TRADE_SYMBOLS))
+    evaluations: dict[str, tuple[pd.DataFrame, dict]] = {}
+    results = data_fetcher.fetch_all(watch)
     for symbol, result in results.items():
         if isinstance(result, Exception):
             print(f"{symbol} 抓取失敗:{result}")
@@ -123,7 +126,10 @@ def main() -> None:
         zones = levels.fetch_zones(symbol, df["close"].iloc[-2])
         ev = signals.evaluate(df, symbol, zones)
         print(f"{symbol} {ev['label']}(分數 {ev['score']})")
+        evaluations[symbol] = (df, ev)
 
+        if symbol not in config.ALERT_SYMBOLS:
+            continue
         if abs(ev["score"]) >= config.ALERT_MIN_SCORE:
             # 冷卻中被擋下的訊號同樣記入 active:之後只要分數持續達門檻
             # 就不算「改變」,冷卻結束也不會補發。需先跌破門檻再回來才會再通知。
@@ -141,7 +147,19 @@ def main() -> None:
         new_last_alert[symbol] = {"label": ev["label"], "time": ev["candle_time"].isoformat()}
     new_state = {"active": new_active, "last_alert": new_last_alert}
 
-    if not alerts:
+    # 自動交易出錯不能拖垮訊號通知,錯誤只附在本來就要送出的訊息裡,
+    # 不單獨推播 —— 持續性錯誤每小時發一則會很快耗盡 LINE 額度
+    trade_error = None
+    try:
+        trade_text = auto_trader.run(evaluations, dry_run=dry_run)
+    except Exception as exc:
+        trade_text = None
+        trade_error = f"⚠️ 自動交易執行失敗:{exc}"
+        print(trade_error)
+    if trade_text:
+        print(trade_text)
+
+    if not alerts and not trade_text:
         if dry_run:
             print("(DRY_RUN 模式,不寫入狀態)")
         else:
@@ -149,7 +167,15 @@ def main() -> None:
         print("沒有新的訊號變化,不發送通知")
         return
 
-    message = build_message(alerts)
+    # 開倉時機與強烈訊號通知相同,合併成一則訊息,不多耗 LINE 額度
+    parts = []
+    if alerts:
+        parts.append(build_message(alerts))
+    if trade_text:
+        parts.append(trade_text)
+    if trade_error:
+        parts.append(trade_error)
+    message = "\n\n".join(parts)
     print("發送通知:")
     print(message)
 

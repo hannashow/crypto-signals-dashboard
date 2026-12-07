@@ -161,3 +161,30 @@ ALERT_MIN_SCORE = 3
 # 設為 0 即關閉冷卻(目前設定)。無冷卻時在波動大的期間會逼近 LINE 每月
 # 200 則的額度;額度用完後當月剩下的通知都送不出去。
 ALERT_COOLDOWN_HOURS = 0
+
+
+# ===== 合約自動交易(auto_trader.py)=====
+#
+# 模式由環境變數 TRADE_MODE 決定,不寫在這裡:
+#   paper(預設)只模擬,不送任何訂單到交易所
+#   off           完全不執行
+#   live          實盤 —— 尚未實作,設了也會拒絕執行
+# 切成實盤必須由使用者自己在 GitHub 設定,程式預設永遠是模擬。
+
+# 交易的標的(訊號沿用 OKX 現貨 K 線,和合約價格相近但不完全相同)
+TRADE_SYMBOLS = ["BTC/USDT", "ETH/USDT"]
+
+# 開倉門檻:分數 ≥ 此值開多、≤ 負值開空。沿用 LINE 通知門檻,
+# 開倉時機與「強烈做多/做空」通知一致,兩者合併成同一則訊息,不多耗 LINE 額度。
+TRADE_ENTRY_SCORE = ALERT_MIN_SCORE
+
+TRADE_LEVERAGE = 3            # 逐倉槓桿倍數
+TRADE_MARGIN_USDT = 10.0      # 每筆投入的保證金,倉位價值 = 保證金 × 槓桿
+TRADE_STOP_LOSS_PCT = 4.0     # 價格反向幾 % 停損;3 倍槓桿下約虧掉保證金的 12%
+TRADE_FEE_RATE = 0.0006       # 單邊手續費率(合約 taker 0.06%,實際以帳戶等級為準)
+
+# 風控
+TRADE_MAX_ENTRIES_PER_DAY = 4  # 每天(台灣時間)最多開幾次倉,平倉不受限
+# 累計已實現虧損達此金額即停止開新倉(既有倉位仍照常停損、平倉)。
+# 要恢復就把數字調高,不需另外清除狀態。
+TRADE_MAX_LOSS_USDT = 20.0

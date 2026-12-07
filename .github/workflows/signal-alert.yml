@@ -11,6 +11,12 @@ on:
     - cron: "37 0-15 * * *"
   workflow_dispatch:  # 也可在 Actions 頁面手動觸發測試
 
+# 同一時間只跑一個:cron-job.org 重送或手動觸發撞在一起時,兩個執行會讀到
+# 同一份交易狀態,各自開倉,造成重複下單。排隊執行即可,不取消進行中的那個。
+concurrency:
+  group: signal-alert
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -33,8 +39,28 @@ jobs:
           key: alert-state-${{ github.run_id }}
           restore-keys: alert-state-
 
+      # 自動交易的倉位狀態另外存。和上面分開的原因:
+      # 1. 改動既有 cache 的 path 會讓舊的訊號狀態讀不回來
+      # 2. 這份必須「無論成敗都存」:LINE 發送失敗會讓整個 job 失敗,而一般 cache
+      #    只在成功時寫回 —— 倉位已經變動卻沒存到,下次就會依舊狀態重複開倉
+      - name: 還原自動交易狀態
+        uses: actions/cache/restore@v4
+        with:
+          path: .trade_state.json
+          key: trade-state-${{ github.run_id }}
+          restore-keys: trade-state-
+
       - name: 檢查訊號並通知
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          # 自動交易模式,在 repo 的 Settings → Variables 設定;沒設就是 paper(模擬)
+          TRADE_MODE: ${{ vars.TRADE_MODE }}
         run: python check_signals.py
+
+      - name: 儲存自動交易狀態
+        if: always() && hashFiles('.trade_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .trade_state.json
+          key: trade-state-${{ github.run_id }}
