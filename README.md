@@ -19,7 +19,7 @@
 通知的觸發鏈為:
 
 ```
-cron-job.org(24 小時,每小時第 37 分)
+cron-job.org(24 小時,每小時第 2 分;GitHub 內建排程第 37 分為備援)
   → 呼叫 GitHub API 的 workflow_dispatch 端點
   → GitHub Actions 執行 check_signals.py
   → 符合條件則透過 LINE Messaging API 推播
@@ -362,7 +362,7 @@ Chandelier Exit 的影響特別大,因為它是狀態型規則,**恆為 ±1 而�
 
 ### 模擬的成交方式與誤差
 
-- 開倉與訊號平倉用執行當下的即時價(K 棒收盤後約 37 分),手續費按 `TRADE_FEE_RATE`(0.06%)雙邊計算
+- 開倉與訊號平倉用執行當下的即時價(cron-job.org 在 K 棒收盤後約 2 分觸發,加上 Actions 啟動時間),手續費按 `TRADE_FEE_RATE`(0.06%)雙邊計算
 - 停損用 K 棒高低點判斷,模擬交易所端的停損單:每次執行都會回頭檢查上次之後的 K 棒(排程漏跑也不會漏掉),以停損價成交;若開盤就跳空越過停損,以開盤價成交
 - 只檢查進場那根**之後**的 K 棒,進場那根在進場前的高低點不算
 - **沒計入**:資金費率(每 8 小時)、滑價。訊號用 OKX 現貨 K 線,和 Bitget 合約價格有小幅差異
@@ -472,6 +472,7 @@ LINE 憑證以 GitHub Secrets 提供:`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID
 ### 已知注意事項
 
 - **GitHub Actions 內建排程不準時,故以 cron-job.org 為主要觸發來源。** 專案剛建立時內建 cron 完全不觸發(超過 11 小時、十餘個時段皆無),因而改由 cron-job.org 定時呼叫 GitHub API 的 `workflow_dispatch` 端點。內建排程後來自行恢復運作,但實測延遲多在 20–30 分鐘(排定 UTC 03:37 的執行落在 04:02、13:37 落在 14:07),符合 GitHub 文件所述「高負載時排程會延遲甚至丟棄」。目前兩個觸發來源並存,重複觸發不會造成重複通知(去重機制擋掉),也不會重複開倉(workflow 的 `concurrency` 讓兩次執行排隊,第二次看到的標籤已更新,不算訊號改變)。
+- **cron-job.org 設在每小時第 2 分,內建排程留在第 37 分。** 37 分是為了避開 GitHub 內建排程在整點前後的壅塞;cron-job.org 是直接呼叫 `workflow_dispatch` 立即執行,沒有這個問題。加入自動交易後改到第 2 分,K 棒收盤後盡快反應,原本 37 分會讓訊號延遲半小時以上才處理。
 - **public repo 連續 60 天沒有活動,GitHub 會無聲停用排程 workflow。** 2026-10-22 實際發生過:workflow 被標為 `disabled_inactivity`,cron-job.org 仍每小時呼叫但什麼都不會發生,**通知停了近一個月卻沒有任何提示**。連帶 cron-job.org 的 job 也因連續失敗被它自己停用。
   - 對策是 [keepalive.yml](.github/workflows/keepalive.yml):每天檢查一次,僅在最近一次 commit 超過 40 天時才補一筆保活 commit(寫入根目錄的 `.keepalive`),平常有在改程式時不產生雜訊。
   - 官方文件並未定義何謂「活動」,此做法依據的是社群普遍回報有效的「對預設分支 commit」,**無法在不等滿 60 天的情況下完整驗證**。曾有人用 API 停用再啟用 workflow 來重置計時,實測無效,故未採用。
