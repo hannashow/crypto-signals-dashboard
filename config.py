@@ -1,5 +1,7 @@
 """集中管理追蹤幣種、時框與技術指標參數。"""
 
+import os
+
 # 使用 OKX:Binance(451)與 Bybit(403)會封鎖雲端主機 IP,
 # OKX 實測可從 GitHub Actions / Streamlit Cloud 存取,且有股票永續合約。
 # symbol 格式為 ccxt 慣例,":USDT" 後綴代表永續合約(perpetual swap)。
@@ -198,3 +200,10 @@ TRADE_MAX_ENTRIES_PER_DAY = 4  # 每天(台灣時間)最多開幾次倉,平倉�
 # 累計已實現虧損達此金額即停止開新倉(既有倉位仍照常停損、平倉)。
 # 要恢復就把數字調高,不需另外清除狀態。
 TRADE_MAX_LOSS_USDT = 20.0
+
+# 儀表板讀取模擬交易紀錄的位置:排程把 trade_log.json 推到 trade-log 分支。
+# raw.githubusercontent.com 本身有約 5 分鐘快取,儀表板看到的會稍有延遲。
+# 本機測試可用環境變數 TRADE_LOG_URL 指向其他位置。
+TRADE_LOG_URL = os.environ.get("TRADE_LOG_URL") or (
+    "https://raw.githubusercontent.com/hannashow/crypto-signals-dashboard/trade-log/trade_log.json"
+)

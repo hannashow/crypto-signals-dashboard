@@ -375,6 +375,19 @@ Chandelier Exit 的影響特別大,因為它是狀態型規則,**恆為 ±1 而�
 - 倉位存在 `.trade_state.json`,用獨立的 Actions cache 保存,**無論該次執行成敗都會存**(一般 cache 只在成功時寫回,LINE 發送失敗時倉位會遺失而重複開倉)
 - workflow 設了 `concurrency`,兩次執行撞在一起時排隊,避免讀到同一份狀態而重複開倉
 
+### 儀表板上的紀錄
+
+儀表板的「模擬交易」區塊顯示已實現損益、勝率、目前持倉(用即時價算未實現損益)、累計損益曲線與每一筆交易。
+
+資料流程:每次存狀態時另寫一份 `trade_log.json`(倉位、交易紀錄、夜間暫存,**不含訊號標籤**),排程把它推到 **`trade-log` 分支**,儀表板從 `TRADE_LOG_URL`(raw.githubusercontent.com)讀取,約有 5 分鐘快取延遲。
+
+- **為什麼不含訊號標籤**:標籤一天變好幾次,含進去就幾乎每小時都要 commit;拿掉後只有開平倉或夜間暫存變動時才 commit
+- **為什麼用獨立分支**:交易紀錄的 commit 不混進程式歷史,也不會觸發 Streamlit Cloud 重新部署。分支上只有 `trade_log.json` 一個檔案
+- **也是備份**:Actions cache 7 天沒用或超量會被清掉。快取讀不到時,排程改從 `trade-log` 分支還原倉位與交易紀錄;因為沒有訊號標籤,還原後第一次執行只記錄標籤、不進場
+- **repo 是公開的**,任何人都看得到這份紀錄。模擬沒有關係;**接實盤前必須改存別處或把 repo 設為私人**,否則等於公開自己的倉位與金額
+- 對 `trade-log` 分支的 commit **不一定**算進 GitHub 判斷 60 天無活動的「活動」(社群回報有效的是預設分支),保活仍靠 `keepalive.yml`
+- 本機測試可用環境變數 `TRADE_LOG_URL` 指向其他位置
+
 ### 模式
 
 在 GitHub repo 的 **Settings → Secrets and variables → Actions → Variables** 設 `TRADE_MODE`:

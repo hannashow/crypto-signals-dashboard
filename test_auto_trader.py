@@ -223,3 +223,35 @@ def test_dry_run_does_not_write(state_file):
 def test_quiet_hours_config():
     assert config.is_quiet_hour(0) and config.is_quiet_hour(7)
     assert not config.is_quiet_hour(8) and not config.is_quiet_hour(23)
+
+
+# ---------- 公開交易紀錄 ----------
+
+def test_log_file_excludes_last_label(state_file):
+    df = bars([(100, 101, 99, 100)])
+    at.run({SYM: (df, ev(1, 100))}, now=T0)
+    log_path = state_file.with_name(at.LOG_FILE_NAME)
+    import json
+    first = log_path.read_text(encoding="utf-8")
+    assert set(json.loads(first)) == {"positions", "trades", "pending"}
+    # 標籤改變但沒有交易 → 紀錄檔內容不變(排程就不會 commit)
+    at.run({SYM: (df, ev(2, 100))}, now=T0)
+    assert log_path.read_text(encoding="utf-8") == first
+    at.run({SYM: (df, ev(3, 100))}, now=T0)
+    assert json.loads(log_path.read_text(encoding="utf-8"))["positions"][SYM]["side"] == at.LONG
+
+
+def test_restore_from_log_does_not_enter_immediately(state_file):
+    # 快取遺失、改用公開紀錄還原時沒有 last_label,第一次執行只記錄標籤
+    state_file.write_text('{"positions": {}, "trades": [], "pending": []}', encoding="utf-8")
+    df = bars([(100, 101, 99, 100)])
+    assert at.run({SYM: (df, ev(3, 100))}, now=T0) is None
+    assert at.load_state()["positions"] == {}
+
+
+def test_summarize():
+    s = at.summarize([{"pnl": 2.0}, {"pnl": -1.0}, {"pnl": 0.5}])
+    assert s["count"] == 3 and s["wins"] == 2
+    assert s["win_rate"] == pytest.approx(2 / 3)
+    assert s["total"] == pytest.approx(1.5) and s["worst"] == -1.0
+    assert at.summarize([])["win_rate"] is None

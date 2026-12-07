@@ -20,6 +20,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # 推送交易紀錄到 trade-log 分支
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +52,14 @@ jobs:
           key: trade-state-${{ github.run_id }}
           restore-keys: trade-state-
 
+      # 快取可能被 GitHub 清掉(7 天未使用或超過容量),這時改用 trade-log 分支上
+      # 的公開紀錄還原倉位與交易紀錄,不會從零開始、也不會遺失持倉
+      - name: 快取遺失時改由 trade-log 分支還原
+        run: |
+          if [ ! -f .trade_state.json ] && git fetch --depth=1 origin trade-log 2>/dev/null; then
+            git show origin/trade-log:trade_log.json > "$RUNNER_TEMP/seed.json"               && mv "$RUNNER_TEMP/seed.json" .trade_state.json               && echo "已由 trade-log 分支還原交易狀態"
+          fi
+
       - name: 檢查訊號並通知
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
@@ -64,3 +74,30 @@ jobs:
         with:
           path: .trade_state.json
           key: trade-state-${{ github.run_id }}
+
+      # 儀表板從這個分支讀交易紀錄。用獨立分支而不是 master:
+      # 交易紀錄的 commit 不會混進程式的歷史,也不會觸發 Streamlit 重新部署。
+      # 內容沒變就不 commit —— 紀錄檔不含訊號標籤,只有開平倉時才會變。
+      - name: 交易紀錄推到 trade-log 分支
+        if: always() && hashFiles('trade_log.json') != ''
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          dir="$RUNNER_TEMP/trade-log"
+          if git fetch --depth=1 origin trade-log 2>/dev/null; then
+            git worktree add -B trade-log "$dir" origin/trade-log
+          else
+            git worktree add --detach "$dir"
+            git -C "$dir" checkout --orphan trade-log
+            git -C "$dir" rm -rfq .
+          fi
+          cp trade_log.json "$dir/trade_log.json"
+          cd "$dir"
+          git add trade_log.json
+          if git diff --cached --quiet; then
+            echo "交易紀錄沒有變動"
+            exit 0
+          fi
+          git commit -qm "模擬交易紀錄更新"
+          git push origin trade-log

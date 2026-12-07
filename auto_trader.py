@@ -29,6 +29,7 @@ import config
 import formatting
 
 STATE_FILE = Path(".trade_state.json")
+LOG_FILE_NAME = "trade_log.json"
 
 LONG = "long"
 SHORT = "short"
@@ -60,8 +61,34 @@ def load_state(path: Path | None = None) -> dict:
 
 
 def save_state(state: dict, path: Path | None = None) -> None:
+    """寫入狀態檔,並在同一資料夾另寫一份公開用的交易紀錄 trade_log.json。
+
+    交易紀錄由排程推到 trade-log 分支,供儀表板讀取,也是快取遺失時的備份。
+    刻意不含 last_label:訊號標籤一天變好幾次,含進去就幾乎每小時都要 commit;
+    少了它,只有真的開平倉(或夜間暫存變動)時檔案才會改變。
+    用它還原狀態時 last_label 為空,第一次執行只記錄標籤、不進場,行為仍安全。
+    """
     path = path or STATE_FILE
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    log = {key: state[key] for key in ("positions", "trades", "pending")}
+    path.with_name(LOG_FILE_NAME).write_text(
+        json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def summarize(trades: list[dict]) -> dict:
+    """已平倉交易的統計,供儀表板顯示。"""
+    pnls = [t["pnl"] for t in trades]
+    wins = sum(1 for p in pnls if p > 0)
+    return {
+        "count": len(pnls),
+        "wins": wins,
+        "win_rate": wins / len(pnls) if pnls else None,
+        "total": sum(pnls),
+        "avg": sum(pnls) / len(pnls) if pnls else None,
+        "best": max(pnls) if pnls else None,
+        "worst": min(pnls) if pnls else None,
+    }
 
 
 def trade_mode() -> str:

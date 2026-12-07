@@ -3,9 +3,11 @@
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import requests
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import auto_trader
 import backtest
 import config
 import data_fetcher
@@ -290,6 +292,51 @@ def load_zones(symbol: str, price: float) -> list:
     return levels.fetch_zones(symbol, price)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def load_trade_log() -> dict | None:
+    """讀取排程推到 trade-log 分支的模擬交易紀錄。
+
+    分支在第一次有紀錄寫出前不存在,GitHub 回 404,此時回 None 表示「還沒有紀錄」,
+    和抓取失敗(拋出例外)分開處理。
+    """
+    response = requests.get(config.TRADE_LOG_URL, timeout=15)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()
+
+
+def make_equity_chart(trades: pd.DataFrame) -> go.Figure:
+    """累計已實現損益隨平倉時間的變化。單一數列,標題即說明,不需要圖例。"""
+    # 起點補 0(放在第一筆的進場時間),讓第一筆的盈虧也看得出方向
+    x = [trades["entry_time"].min()] + list(trades["exit_time"])
+    y = [0.0] + list(trades["cumulative"])
+    fig = go.Figure(
+        go.Scatter(
+            x=x,
+            y=y,
+            mode="lines+markers",
+            line=dict(color=COLOR_EMA_FAST, width=2, shape="hv"),
+            marker=dict(size=8, color=COLOR_EMA_FAST, line=dict(color="white", width=2)),
+            hovertemplate="%{x|%m-%d %H:%M}<br>累計 %{y:+.2f} USDT<extra></extra>",
+        )
+    )
+    fig.add_hline(y=0, line=dict(color=COLOR_BAND, width=1, dash="dot"))
+    fig.update_layout(
+        height=280,
+        margin=dict(l=8, r=8, t=30, b=8),
+        title=dict(text="累計已實現損益(USDT)", font=dict(size=13)),
+        plot_bgcolor="white",
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#334155", size=12),
+        hovermode="closest",
+        showlegend=False,
+    )
+    fig.update_xaxes(gridcolor=COLOR_GRID)
+    fig.update_yaxes(gridcolor=COLOR_GRID, zeroline=False)
+    return fig
+
+
 st.set_page_config(page_title="Market Signal Radar", layout="wide")
 
 st.title("Market Signal Radar")
@@ -499,6 +546,88 @@ if evaluations:
             else:
                 st.caption("沒有。")
             st.caption("以上只描述已發生的事件與現在離條件的距離,不計分,也不代表接下來會發生。")
+
+st.subheader("模擬交易")
+st.caption(
+    f"依 LINE 通知同一套訊號自動開平倉的模擬結果:{'、'.join(config.TRADE_SYMBOLS)} 永續合約,"
+    f"逐倉 {config.TRADE_LEVERAGE} 倍、每筆保證金 {config.TRADE_MARGIN_USDT:g} USDT、"
+    f"停損 {config.TRADE_STOP_LOSS_PCT:g}%。**不是真實下單**;未計資金費率與滑價,實盤只會比這裡差。"
+    "紀錄由排程每小時更新,這裡最多延遲約 5 分鐘。"
+)
+try:
+    trade_log = load_trade_log()
+    trade_log_error = None
+except Exception as exc:
+    trade_log, trade_log_error = None, str(exc)
+
+if trade_log_error:
+    st.error(f"讀取模擬交易紀錄失敗:{trade_log_error}")
+elif trade_log is None:
+    st.info(
+        "還沒有模擬交易紀錄。排程第一次執行只記錄訊號,要等訊號轉為強烈做多或強烈做空才會開第一筆。",
+        icon="⏳",
+    )
+else:
+    closed = trade_log.get("trades", [])
+    positions = trade_log.get("positions", {})
+    stats = auto_trader.summarize(closed)
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("已實現損益", f"{stats['total']:+.2f} USDT")
+    m2.metric("已平倉", f"{stats['count']} 筆")
+    m3.metric(
+        "勝率",
+        "—" if stats["win_rate"] is None else f"{stats['win_rate']:.0%}",
+        help="損益大於 0(已扣手續費)的筆數比例",
+    )
+    m4.metric("平均每筆", "—" if stats["avg"] is None else f"{stats['avg']:+.2f} USDT")
+
+    st.markdown("**目前持倉**")
+    if positions:
+        rows = []
+        for symbol, pos in positions.items():
+            live = evaluations.get(symbol, {}).get("live_price")
+            rows.append(
+                {
+                    "標的": symbol,
+                    "方向": "做" + auto_trader.SIDE_NAME[pos["side"]],
+                    "進場時間": pd.Timestamp(pos["entry_time"]).strftime("%m-%d %H:%M"),
+                    "進場價": formatting.format_price(pos["entry_price"]),
+                    "停損": formatting.format_price(pos["stop"]),
+                    "現價": "—" if live is None else formatting.format_price(live),
+                    "未實現損益": "—" if live is None
+                    else f"{auto_trader.position_pnl(pos, live):+.2f} USDT",
+                }
+            )
+        st.dataframe(pd.DataFrame(rows).set_index("標的"), use_container_width=True)
+    else:
+        st.caption("沒有持倉。")
+
+    if closed:
+        tdf = pd.DataFrame(closed)
+        tdf["exit_time"] = pd.to_datetime(tdf["exit_time"]).dt.tz_convert(config.DISPLAY_TIMEZONE)
+        tdf["entry_time"] = pd.to_datetime(tdf["entry_time"]).dt.tz_convert(config.DISPLAY_TIMEZONE)
+        tdf = tdf.sort_values("exit_time").reset_index(drop=True)
+        tdf["cumulative"] = tdf["pnl"].cumsum()
+        st.plotly_chart(make_equity_chart(tdf), use_container_width=True)
+
+        with st.expander(f"每一筆交易({len(tdf)} 筆,新到舊)"):
+            table = pd.DataFrame(
+                {
+                    "平倉時間": tdf["exit_time"].dt.strftime("%Y-%m-%d %H:%M"),
+                    "標的": tdf["symbol"],
+                    "方向": "做" + tdf["side"].map(auto_trader.SIDE_NAME),
+                    "進場時間": tdf["entry_time"].dt.strftime("%m-%d %H:%M"),
+                    "進場價": tdf["entry_price"].map(formatting.format_price),
+                    "出場價": tdf["exit_price"].map(formatting.format_price),
+                    "出場原因": tdf["reason"],
+                    "損益(USDT)": tdf["pnl"].map(lambda v: f"{v:+.2f}"),
+                }
+            )
+            st.dataframe(table.iloc[::-1].set_index("平倉時間"), use_container_width=True)
+
+    if trade_log.get("pending"):
+        st.caption(f"🌙 有 {len(trade_log['pending'])} 行夜間事件尚未通知,會附在早上第一則 LINE。")
 
 st.subheader("訊號對答案(回測)")
 st.caption(
