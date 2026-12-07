@@ -162,9 +162,64 @@ def test_invalid_mode(monkeypatch):
         at.run({})
 
 
-def test_format_events_smoke():
+def test_format_message_smoke():
     state = at.empty_state()
     step(state, bars([(100, 101, 99, 100)]), ev(1, 100), T0)
     events = step(state, bars([(100, 101, 99, 100)]), ev(3, 100), T0)
-    text = at.format_events(events, state, {SYM: 101.0}, "paper")
+    text = at.format_message([], at.event_lines(events), state, {SYM: 101.0}, "paper")
     assert "【模擬】" in text and "開多 BTC/USDT" in text and "持倉:BTC 多" in text
+    assert "夜間" not in text
+
+
+# ---------- 夜間靜音(run + 狀態檔) ----------
+
+@pytest.fixture
+def state_file(tmp_path, monkeypatch):
+    path = tmp_path / "trade_state.json"
+    monkeypatch.setattr(at, "STATE_FILE", path)
+    monkeypatch.setattr(config, "TRADE_SYMBOLS", [SYM])
+    monkeypatch.delenv("TRADE_MODE", raising=False)
+    return path
+
+
+NIGHT = pd.Timestamp("2026-12-08 02:37", tz=TZ)
+MORNING = pd.Timestamp("2026-12-08 08:37", tz=TZ)
+
+
+def test_quiet_trades_but_returns_nothing_then_morning_reports(state_file):
+    df = bars([(100, 101, 99, 100)], start=NIGHT.floor("h"))
+    assert at.run({SYM: (df, ev(1, 100))}, quiet=True, now=NIGHT) is None   # 只記錄標籤
+    assert at.run({SYM: (df, ev(3, 100))}, quiet=True, now=NIGHT) is None   # 夜間開倉,不回文字
+    state = at.load_state()
+    assert state["positions"][SYM]["side"] == at.LONG
+    assert state["pending"] and state["pending"][0].startswith("02:37 🟢 開多")
+
+    # 早上沒有新事件,仍要把夜間暫存送出
+    text = at.run({SYM: (df, ev(3, 100))}, quiet=False, now=MORNING)
+    assert "🌙 夜間:" in text and "02:37 🟢 開多 BTC/USDT" in text
+    assert "☀️ 本次" not in text
+
+    # 送出成功前不清除;ack 後清除,下一次沒事就不再回文字
+    assert at.load_state()["pending"]
+    at.ack_pending()
+    assert at.load_state()["pending"] == []
+    assert at.run({SYM: (df, ev(3, 100))}, quiet=False, now=MORNING) is None
+
+
+def test_morning_with_new_events_shows_both_sections(state_file):
+    df = bars([(100, 101, 99, 100)], start=NIGHT.floor("h"))
+    at.run({SYM: (df, ev(1, 100))}, quiet=True, now=NIGHT)
+    at.run({SYM: (df, ev(3, 100))}, quiet=True, now=NIGHT)
+    text = at.run({SYM: (df, ev(-1, 99, ce=-1))}, quiet=False, now=MORNING)
+    assert "🌙 夜間:" in text and "☀️ 本次:" in text and "Chandelier Exit 翻向" in text
+
+
+def test_dry_run_does_not_write(state_file):
+    df = bars([(100, 101, 99, 100)])
+    at.run({SYM: (df, ev(1, 100))}, dry_run=True, quiet=True, now=NIGHT)
+    assert not state_file.exists()
+
+
+def test_quiet_hours_config():
+    assert config.is_quiet_hour(0) and config.is_quiet_hour(7)
+    assert not config.is_quiet_hour(8) and not config.is_quiet_hour(23)

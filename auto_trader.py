@@ -41,11 +41,13 @@ def empty_state() -> dict:
     """positions  各標的目前的倉位
     last_label 上次看到的訊號標籤,用來判斷訊號是否「剛」改變
     trades     已平倉的交易紀錄
+    pending    夜間靜音時發生、還沒通知的事件(已寫成文字)
     """
-    return {"positions": {}, "last_label": {}, "trades": []}
+    return {"positions": {}, "last_label": {}, "trades": [], "pending": []}
 
 
-def load_state(path: Path = STATE_FILE) -> dict:
+def load_state(path: Path | None = None) -> dict:
+    path = path or STATE_FILE
     if not path.exists():
         return empty_state()
     try:
@@ -57,7 +59,8 @@ def load_state(path: Path = STATE_FILE) -> dict:
     return state
 
 
-def save_state(state: dict, path: Path = STATE_FILE) -> None:
+def save_state(state: dict, path: Path | None = None) -> None:
+    path = path or STATE_FILE
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -221,49 +224,80 @@ def process(
     return events
 
 
-def format_events(
-    events: list[dict], state: dict, prices: dict[str, float], mode: str
-) -> str:
-    """把事件整理成 LINE 訊息的一段。"""
+def event_lines(events: list[dict], stamp: str | None = None) -> list[str]:
+    """把事件逐一寫成文字行。stamp 會加在每個事件的第一行前面(夜間暫存用)。"""
     fp = formatting.format_price
-    tag = "模擬" if mode == "paper" else "實盤"
-    lines = [f"💼 自動交易【{tag}】"]
+    lines: list[str] = []
     for e in events:
         side = SIDE_NAME.get(e.get("side"), "")
         if e["kind"] == "open":
             icon = "🟢" if e["side"] == LONG else "🔴"
-            lines.append(f"{icon} 開{side} {e['symbol']} @ {fp(e['entry_price'])}")
-            lines.append(
-                f"　保證金 {e['margin']:g} USDT × {e['leverage']} 倍｜停損 {fp(e['stop'])}"
-            )
+            group = [
+                f"{icon} 開{side} {e['symbol']} @ {fp(e['entry_price'])}",
+                f"　保證金 {e['margin']:g} USDT × {e['leverage']} 倍｜停損 {fp(e['stop'])}",
+            ]
         elif e["kind"] == "close":
             icon = "✅" if e["pnl"] >= 0 else "❌"
-            lines.append(f"{icon} 平{side} {e['symbol']} @ {fp(e['exit_price'])}({e['reason']})")
-            lines.append(f"　進場 {fp(e['entry_price'])}｜損益 {e['pnl']:+.2f} USDT")
+            group = [
+                f"{icon} 平{side} {e['symbol']} @ {fp(e['exit_price'])}({e['reason']})",
+                f"　進場 {fp(e['entry_price'])}｜損益 {e['pnl']:+.2f} USDT",
+            ]
         elif e["kind"] == "skip":
-            lines.append(f"⏸ 略過開{side} {e['symbol']}:{e['reason']}")
+            group = [f"⏸ 略過開{side} {e['symbol']}:{e['reason']}"]
         elif e["kind"] == "halt":
-            lines.append(
+            group = [
                 f"⛔ 累計虧損 {e['pnl']:.2f} USDT 已達上限,停止開新倉。"
                 f"要恢復請調高 config.py 的 TRADE_MAX_LOSS_USDT"
-            )
+            ]
+        else:
+            continue
+        if stamp:
+            group[0] = f"{stamp} {group[0]}"
+        lines.extend(group)
+    return lines
+
+
+def format_message(
+    night_lines: list[str],
+    lines: list[str],
+    state: dict,
+    prices: dict[str, float],
+    mode: str,
+) -> str:
+    """組成 LINE 訊息的自動交易段落:夜間暫存的事件、本次事件、損益摘要。"""
+    tag = "模擬" if mode == "paper" else "實盤"
+    out = [f"💼 自動交易【{tag}】"]
+    if night_lines:
+        out.append("🌙 夜間:")
+        out.extend(night_lines)
+        if lines:
+            out.append("☀️ 本次:")
+    out.extend(lines)
 
     holding = []
     for symbol, pos in state["positions"].items():
-        upnl = position_pnl(pos, prices[symbol]) if symbol in prices else None
         text = f"{symbol.split('/')[0]} {SIDE_NAME[pos['side']]}"
-        if upnl is not None:
-            text += f" {upnl:+.2f}"
+        if symbol in prices:
+            text += f" {position_pnl(pos, prices[symbol]):+.2f}"
         holding.append(text)
-    lines.append(
+    out.append(
         f"已實現 {realized_pnl(state):+.2f} USDT"
         f"(共 {len(state['trades'])} 筆)｜持倉:{'、'.join(holding) or '無'}"
     )
-    return "\n".join(lines)
+    return "\n".join(out)
 
 
-def run(evaluations: dict[str, tuple[pd.DataFrame, dict]], dry_run: bool = False) -> str | None:
-    """執行一輪自動交易,有事件時回傳要附加到 LINE 訊息的文字,否則回 None。
+def run(
+    evaluations: dict[str, tuple[pd.DataFrame, dict]],
+    dry_run: bool = False,
+    quiet: bool = False,
+    now: pd.Timestamp | None = None,
+) -> str | None:
+    """執行一輪自動交易,回傳要附加到 LINE 訊息的文字,沒有要說的則回 None。
+
+    quiet(夜間靜音)時照常交易,但不回傳文字:事件寫成文字暫存在
+    state["pending"],等白天第一次執行時一併回傳。暫存要等 LINE 送出成功後
+    由呼叫端呼叫 ack_pending() 才清除,送失敗下次會再附上。
 
     倉位狀態在交易處理完就寫入,不等 LINE 送出:倉位是否存在不能取決於
     通知有沒有送達(實盤時訂單已經成交,狀態必須跟著更新)。
@@ -278,14 +312,24 @@ def run(evaluations: dict[str, tuple[pd.DataFrame, dict]], dry_run: bool = False
         )
 
     state = load_state()
-    now = pd.Timestamp.now(tz=config.DISPLAY_TIMEZONE)
+    now = now if now is not None else pd.Timestamp.now(tz=config.DISPLAY_TIMEZONE)
     events = process(evaluations, state, now)
+    if quiet and events:
+        state["pending"].extend(event_lines(events, stamp=f"{now:%H:%M}"))
     if dry_run:
         print("(DRY_RUN 模式,自動交易狀態不寫入)")
     else:
         save_state(state)
 
-    if not events:
+    if quiet or (not events and not state["pending"]):
         return None
     prices = {s: float(ev["live_price"]) for s, (_, ev) in evaluations.items()}
-    return format_events(events, state, prices, mode)
+    return format_message(state["pending"], event_lines(events), state, prices, mode)
+
+
+def ack_pending() -> None:
+    """LINE 送出成功後呼叫:清除已經送出的夜間暫存。"""
+    state = load_state()
+    if state["pending"]:
+        state["pending"] = []
+        save_state(state)

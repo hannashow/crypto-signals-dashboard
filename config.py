@@ -162,6 +162,16 @@ ALERT_MIN_SCORE = 3
 # 200 則的額度;額度用完後當月剩下的通知都送不出去。
 ALERT_COOLDOWN_HOURS = 0
 
+# 夜間靜音(台灣時間,含頭不含尾):這段時間排程照跑、自動交易照做,
+# 但不發 LINE。訊號通知整段略過、狀態不動,早上第一次執行時與入夜前比較,
+# 訊號若已改變就照常通知;夜間的交易暫存起來,附在早上第一則通知裡。
+QUIET_HOURS = (0, 8)
+
+
+def is_quiet_hour(hour: int) -> bool:
+    start, end = QUIET_HOURS
+    return start <= hour < end
+
 
 # ===== 合約自動交易(auto_trader.py)=====
 #

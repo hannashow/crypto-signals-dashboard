@@ -149,15 +149,23 @@ def main() -> None:
 
     # 自動交易出錯不能拖垮訊號通知,錯誤只附在本來就要送出的訊息裡,
     # 不單獨推播 —— 持續性錯誤每小時發一則會很快耗盡 LINE 額度
+    now = pd.Timestamp.now(tz=config.DISPLAY_TIMEZONE)
+    quiet = config.is_quiet_hour(now.hour)
     trade_error = None
     try:
-        trade_text = auto_trader.run(evaluations, dry_run=dry_run)
+        trade_text = auto_trader.run(evaluations, dry_run=dry_run, quiet=quiet, now=now)
     except Exception as exc:
         trade_text = None
         trade_error = f"⚠️ 自動交易執行失敗:{exc}"
         print(trade_error)
     if trade_text:
         print(trade_text)
+
+    if quiet:
+        # 訊號通知狀態刻意不寫入:早上第一次執行時與入夜前的狀態比較,
+        # 夜間變化的訊號屆時若仍成立就會通知,和以前夜間不排程時的行為相同
+        print("夜間靜音:不發送通知,訊號通知狀態不變(夜間交易已暫存,早上一併通知)")
+        return
 
     if not alerts and not trade_text:
         if dry_run:
@@ -188,6 +196,8 @@ def main() -> None:
     # 而跳過,該則通知就永遠遺失了。
     notifier.send_line_message(message)
     save_state(new_state)
+    if trade_text:
+        auto_trader.ack_pending()   # 夜間暫存同理:送出成功才清除
     print("LINE 通知已發送")
 
 
