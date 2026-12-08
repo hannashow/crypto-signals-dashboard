@@ -6,6 +6,8 @@
 
 **僅供參考,非投資建議。**
 
+儀表板:<https://crypto-signals-dashboard-1.streamlit.app/>
+
 ## 系統組成
 
 | 元件 | 說明 |
