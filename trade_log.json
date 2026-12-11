@@ -10,6 +10,17 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
+    },
+    "ETH/USDT": {
+      "side": "short",
+      "qty": 0.021204860153947284,
+      "entry_price": 1414.77,
+      "entry_time": "2026-12-11T23:02:34.007031+08:00",
+      "entry_bar": "2026-12-11T23:00:00+08:00",
+      "stop": 1471.3608,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
     }
   },
   "trades": [
