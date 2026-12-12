@@ -1,5 +1,28 @@
 {
-  "positions": {},
+  "positions": {
+    "BTC/USDT": {
+      "side": "long",
+      "qty": 0.000624371725950762,
+      "entry_price": 48048.3,
+      "entry_time": "2026-12-12T23:02:33.603163+08:00",
+      "entry_bar": "2026-12-12T23:00:00+08:00",
+      "stop": 46126.368,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
+    },
+    "ETH/USDT": {
+      "side": "long",
+      "qty": 0.020380019428951856,
+      "entry_price": 1472.03,
+      "entry_time": "2026-12-12T23:02:33.603163+08:00",
+      "entry_bar": "2026-12-12T23:00:00+08:00",
+      "stop": 1413.1488,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
+    }
+  },
   "trades": [
     {
       "symbol": "ETH/USDT",
