@@ -10,6 +10,17 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
+    },
+    "ETH/USDT": {
+      "side": "short",
+      "qty": 0.021054847878724078,
+      "entry_price": 1424.85,
+      "entry_time": "2026-12-15T06:02:35.393005+08:00",
+      "entry_bar": "2026-12-15T06:00:00+08:00",
+      "stop": 1481.844,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
     }
   },
   "trades": [
@@ -124,5 +135,8 @@
       "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": []
+  "pending": [
+    "06:02 🔴 開空 ETH/USDT @ 1,424.85",
+    "　保證金 10 USDT × 3 倍｜停損 1,481.84"
+  ]
 }
