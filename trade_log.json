@@ -10,17 +10,6 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
-    },
-    "ETH/USDT": {
-      "side": "long",
-      "qty": 0.020398727119427747,
-      "entry_price": 1470.68,
-      "entry_time": "2026-12-13T12:02:40.400528+08:00",
-      "entry_bar": "2026-12-13T12:00:00+08:00",
-      "stop": 1411.8528000000001,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
     }
   },
   "trades": [
@@ -121,6 +110,17 @@
       "exit_price": 46935.1,
       "exit_time": "2026-12-14T17:02:35.918432+08:00",
       "pnl": -0.730633574965194,
+      "reason": "Chandelier Exit 翻向"
+    },
+    {
+      "symbol": "ETH/USDT",
+      "side": "long",
+      "qty": 0.020398727119427747,
+      "entry_price": 1470.68,
+      "entry_time": "2026-12-13T12:02:40.400528+08:00",
+      "exit_price": 1449.84,
+      "exit_time": "2026-12-14T20:02:30.515248+08:00",
+      "pnl": -0.4608544074849759,
       "reason": "Chandelier Exit 翻向"
     }
   ],
