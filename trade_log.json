@@ -1,17 +1,5 @@
 {
-  "positions": {
-    "BTC/USDT": {
-      "side": "short",
-      "qty": 0.0006648759341506876,
-      "entry_price": 45121.2,
-      "entry_time": "2026-12-15T23:02:27.784551+08:00",
-      "entry_bar": "2026-12-15T23:00:00+08:00",
-      "stop": 46926.047999999995,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
-    }
-  },
+  "positions": {},
   "trades": [
     {
       "symbol": "ETH/USDT",
@@ -144,7 +132,21 @@
       "exit_time": "2026-12-15T21:02:29.580085+08:00",
       "pnl": 0.4177935361617005,
       "reason": "Chandelier Exit 翻向"
+    },
+    {
+      "symbol": "BTC/USDT",
+      "side": "short",
+      "qty": 0.0006648759341506876,
+      "entry_price": 45121.2,
+      "entry_time": "2026-12-15T23:02:27.784551+08:00",
+      "exit_price": 45398.0,
+      "exit_time": "2026-12-16T03:02:32.511199+08:00",
+      "pnl": -0.220148081168056,
+      "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": []
+  "pending": [
+    "03:02 ❌ 平空 BTC/USDT @ 45,398.00(Chandelier Exit 翻向)",
+    "　進場 45,121.20｜損益 -0.22 USDT"
+  ]
 }
