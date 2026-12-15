@@ -1,5 +1,17 @@
 {
-  "positions": {},
+  "positions": {
+    "BTC/USDT": {
+      "side": "short",
+      "qty": 0.0006648759341506876,
+      "entry_price": 45121.2,
+      "entry_time": "2026-12-15T23:02:27.784551+08:00",
+      "entry_bar": "2026-12-15T23:00:00+08:00",
+      "stop": 46926.047999999995,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
+    }
+  },
   "trades": [
     {
       "symbol": "ETH/USDT",
