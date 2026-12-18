@@ -10,17 +10,6 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
-    },
-    "BTC/USDT": {
-      "side": "long",
-      "qty": 0.0006480993406669374,
-      "entry_price": 46289.2,
-      "entry_time": "2026-12-17T23:02:33.760913+08:00",
-      "entry_bar": "2026-12-17T23:00:00+08:00",
-      "stop": 44437.632,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
     }
   },
   "trades": [
@@ -188,6 +177,17 @@
       "exit_time": "2026-12-17T09:00:43.646072+08:00",
       "pnl": -0.049583172369077666,
       "reason": "Chandelier Exit 翻向"
+    },
+    {
+      "symbol": "BTC/USDT",
+      "side": "long",
+      "qty": 0.0006480993406669374,
+      "entry_price": 46289.2,
+      "entry_time": "2026-12-17T23:02:33.760913+08:00",
+      "exit_price": 44437.632,
+      "exit_time": "2026-12-18T10:00:00+08:00",
+      "pnl": -1.2352799999999995,
+      "reason": "停損"
     }
   ],
   "pending": []
