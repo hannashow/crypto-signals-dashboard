@@ -10,6 +10,17 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
+    },
+    "BTC/USDT": {
+      "side": "short",
+      "qty": 0.0006809128771973626,
+      "entry_price": 44058.5,
+      "entry_time": "2026-12-18T22:02:42.896699+08:00",
+      "entry_bar": "2026-12-18T22:00:00+08:00",
+      "stop": 45820.840000000004,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
     }
   },
   "trades": [
