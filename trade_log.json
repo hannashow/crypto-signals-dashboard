@@ -10,6 +10,17 @@
       "margin": 10.0,
       "leverage": 3,
       "entry_fee": 0.018
+    },
+    "BTC/USDT": {
+      "side": "long",
+      "qty": 0.0006622341130036291,
+      "entry_price": 45301.2,
+      "entry_time": "2026-12-19T00:02:35.580708+08:00",
+      "entry_bar": "2026-12-19T00:00:00+08:00",
+      "stop": 43489.151999999995,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
     }
   },
   "trades": [
@@ -201,5 +212,8 @@
       "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": []
+  "pending": [
+    "00:02 🟢 開多 BTC/USDT @ 45,301.20",
+    "　保證金 10 USDT × 3 倍｜停損 43,489.15"
+  ]
 }
