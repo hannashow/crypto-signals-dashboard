@@ -1,0 +1,251 @@
+/* 儀表板的樣式,由 app.py 用 st.html 載入;HTML 由 ui.py 產生。
+
+   顏色都在 :root。同名的顏色另外還有兩份要一起改:
+   app.py 的 COLOR_*(圖表與表格)、.streamlit/config.toml(Streamlit 內建元件)。
+
+   只有面板(清單、圖表、數字卡)自己指定底色與文字色,面板以外的文字沿用佈景的文字色,
+   所以就算佈景還沒套用或被切成淺色,字仍然看得見。 */
+
+:root {
+  --panel: #141922;
+  --panel-hover: #1A212C;
+  --panel-on: #1E2633;      /* 選取中的標的 */
+  --line: #252E3D;
+  --axis: #3A465A;
+  --track: #28313F;         /* 強度條、刻度條的底 */
+  --track-edge: #55637A;    /* RSI 超買超賣段 */
+
+  --ink: #E9EDF5;
+  --ink-2: #94A0B5;
+  --ink-3: #6B778D;
+
+  /* 多空各四階:線條與色塊、文字、淡底、放白字用的實心底 */
+  --long: #36CFA8;
+  --long-text: #4FDDB9;
+  --long-bg: #133A35;
+  --short: #E5484D;
+  --short-text: #FF7E82;
+  --short-bg: #42202A;
+  --short-solid: #D93A40;
+  --flat-bg: #232B38;
+
+  --r: 6px;
+  --r-s: 3px;
+  --cjk: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --body: "IBM Plex Sans", var(--cjk);
+  --num: "IBM Plex Sans Condensed", var(--cjk);   /* 標題與數字 */
+}
+
+/* 多空配色:--c 是色塊與線條,--ct 是文字 */
+.long  { --c: var(--long);  --ct: var(--long-text); }
+.short { --c: var(--short); --ct: var(--short-text); }
+.flat  { --c: var(--ink-3); --ct: var(--ink-2); }
+
+/* 訊號標籤與磚塊共用的底色 */
+.long1  { background: var(--long-bg);     color: var(--long-text); }
+.long2  { background: var(--long);        color: #0B0F14; }
+.short1 { background: var(--short-bg);    color: var(--short-text); }
+.short2 { background: var(--short-solid); color: #FFFFFF; }
+:is(.tag, .brick).flat { background: var(--flat-bg); color: var(--ink-2); }
+
+
+/* ========== 頁面 ========== */
+
+/* 最上面那條是 Streamlit 自己的工具列,會蓋住捲到下面的內容。預設 3.75rem 太佔位置,壓矮一點 */
+[data-testid="stHeader"] { height: 2.75rem; min-height: 2.75rem; }
+[data-testid="stMainBlockContainer"] { max-width: 1440px; padding: 3.25rem 2rem 4rem; }
+[data-testid="stHtml"] :is(h1, h2, h3, h4, p, ul, dl, dd) { margin: 0; padding: 0; }
+
+.st-key-topbar { padding-bottom: .25rem; }
+.brand { display: flex; align-items: center; gap: .75rem; }
+.brand h1 { font: 700 1.35rem/1.25 var(--num); letter-spacing: -.01em; color: inherit; }
+.brand p { font-size: .8rem; }
+/* st.html 會濾掉行內 SVG,圖示改用遮罩畫 */
+.logo {
+  flex: none; width: 2.2rem; height: 2.2rem; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='16' cy='16' r='14'/%3E%3Ccircle cx='16' cy='16' r='7.5' stroke-width='1.6'/%3E%3Cpath d='M16 16 25.9 6.1' stroke-linecap='round'/%3E%3Ccircle cx='10.5' cy='20.5' r='2.2' fill='%23000' stroke='none'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+[data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; }
+[data-testid="stTabs"] [role="tab"] p { font-size: 1rem; font-weight: 600; }
+[data-testid="stExpander"] details { background: color-mix(in srgb, currentColor 3%, transparent); }
+
+[data-testid="stHtml"] .section { padding-top: .75rem; font: 700 1.05rem/1.4 var(--num); color: inherit; }
+.lead { max-width: 64rem; font-size: .93rem; line-height: 1.7; text-wrap: pretty; }
+.fine { font-size: .8rem; line-height: 1.6; }
+.brand p, .lead span, .fine { color: color-mix(in srgb, currentColor 66%, transparent); }
+
+.st-key-hero, .st-key-watchbox, .st-key-detail, .st-key-equity, .notice, .kpis, .card {
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink);
+}
+[data-testid="stHtml"] .notice { padding: .6rem .9rem; font-size: .87rem; line-height: 1.6; }
+
+.tag { display: inline-block; padding: .16rem .5rem; border-radius: var(--r-s); font-size: .8rem; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+
+
+/* ========== 訊號頁:整體多空 ========== */
+
+.st-key-hero { padding: 1.4rem 1.5rem 1.2rem; }
+.verdict h2 { font: 700 2.6rem/1.15 var(--num); letter-spacing: -.02em; color: var(--ink); }
+.verdict p { padding-top: .6rem !important; line-height: 1.6; }
+.verdict .fine { padding-top: .35rem !important; }
+.counts { display: flex; gap: 1.5rem; padding-top: .9rem; }
+.counts span { display: flex; align-items: baseline; gap: .35rem; font-size: .9rem; color: var(--ink-2); }
+.counts b { font: 600 1.7rem/1 var(--num); font-variant-numeric: tabular-nums; color: var(--ct); }
+.strong { display: inline-flex; align-items: center; gap: .5rem; margin-right: 1rem; }
+
+.picker button { all: unset; box-sizing: border-box; cursor: pointer; }
+.picker button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.hist, .hist-labels { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: .4rem; text-align: center; color: var(--ink-2); }
+.hist { align-items: end; }
+.hist-stack { display: flex; flex-direction: column-reverse; gap: 3px; min-height: 5.4rem; padding-bottom: 5px; border-bottom: 2px solid var(--axis); }
+.hist-col:is(.long, .short) .hist-stack { border-color: color-mix(in oklab, var(--c) 55%, transparent); }
+.hist-tick { padding-top: .35rem; font: 500 .82rem/1 var(--num); font-variant-numeric: tabular-nums; }
+.hist-labels { padding-top: .4rem; font-size: .8rem; }
+.picker .brick { padding: .22rem .1rem; border-radius: var(--r-s); font: 600 .84rem/1.35 var(--num); text-align: center; }
+.picker .brick.long1  { background: var(--long-bg);     color: var(--long-text); }
+.picker .brick.long2  { background: var(--long);        color: #0B0F14; }
+.picker .brick.short1 { background: var(--short-bg);    color: var(--short-text); }
+.picker .brick.short2 { background: var(--short-solid); color: #FFFFFF; }
+.picker .brick.flat   { background: var(--flat-bg);     color: var(--ink-2); }
+.picker .brick:hover { filter: brightness(1.15); }
+.picker .brick[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+
+
+/* ========== 訊號頁:標的清單 ========== */
+
+/* 清單和右邊的圖表等高,多出來的高度平均分給每一列 */
+.st-key-watchbox { container: watchlist / inline-size; }
+.st-key-watchbox [data-testid="stVerticalBlock"] { gap: 0; }
+.st-key-watchbox :is([data-testid="stBidiComponentRegular"], [data-testid="stBidiComponentRegular"] > div, [data-testid="stBidiComponentRegular"] > div > div) { height: 100%; }
+.st-key-watchbox .picker { display: flex; flex-direction: column; height: 100%; }
+.items { flex: 1; display: grid; grid-auto-rows: 1fr; }
+.items + .fine { margin: 0; padding: .7rem .9rem; }
+
+.picker .item {
+  display: grid; grid-template-columns: 6.2rem minmax(3.5rem, 1fr) 5.4rem 6.6rem; align-items: center; gap: .85rem;
+  padding: .62rem .9rem; border-top: 1px solid var(--line); border-left: 3px solid transparent;
+}
+@container watchlist (max-width: 26rem) {
+  .picker .item { grid-template-columns: 5.2rem minmax(2.5rem, 1fr) 4.8rem 6rem; gap: .6rem; padding: .6rem .7rem; }
+}
+.picker .item:first-child { border-top: 0; }
+.picker .item:hover { background: var(--panel-hover); }
+.picker .item[aria-pressed="true"] { background: var(--panel-on); border-left-color: var(--ink); }
+
+.id b { display: flex; align-items: center; gap: .35rem; font: 700 1rem/1.3 var(--num); }
+.id small { display: block; overflow: hidden; font-size: .8rem; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.bell {
+  display: inline-block; width: .75rem; height: .75rem; background: var(--ink-2); vertical-align: -.08rem;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22a2.5 2.5 0 0 0 2.4-2h-4.8A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.8V3.5a1.5 1.5 0 0 0-3 0v.7A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.spark { display: block; width: 100%; height: 1.9rem; }
+.spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.4; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.px { text-align: right; font-variant-numeric: tabular-nums; }
+.px b { display: block; font: 600 1rem/1.3 var(--num); }
+.px small { font: 500 .82rem/1.3 var(--num); color: var(--ct); }
+.sig > span:first-child { display: flex; align-items: center; justify-content: space-between; padding-bottom: .3rem; }
+.sig b { font: 600 .95rem/1 var(--num); font-variant-numeric: tabular-nums; color: var(--ct); }
+.meter { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.meter i { height: 4px; border-radius: 1px; background: var(--track); }
+.meter i:nth-child(3) { margin-right: 2px; }
+.meter i.on { background: var(--c); }
+
+
+/* ========== 訊號頁:單一標的 ========== */
+
+.st-key-detail { padding: 1.1rem 1.25rem 1.25rem; scroll-margin-top: 3rem; }
+.detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.25rem; font-variant-numeric: tabular-nums; }
+.detail-head h2 { display: flex; align-items: baseline; gap: .6rem; font: 700 1.7rem/1.2 var(--num); color: var(--ink); }
+.detail-head h2 small { font: 400 .9rem/1.2 var(--body); color: var(--ink-2); }
+.now { display: flex; align-items: baseline; gap: .5rem; }
+.now b { font: 600 1.7rem/1.2 var(--num); }
+.now small { font: 600 .95rem/1 var(--num); color: var(--ct); }
+.call { display: flex; align-items: center; gap: .6rem; margin-left: auto; font-size: .9rem; color: var(--ink-2); }
+.call .tag { padding: .3rem .75rem; font-size: .95rem; }
+
+/* 格線是 1px 間隙透出的底色;放不下一整排時改成每排 3 格或 2 格,最後一排會撐滿 */
+.kpis { container: kpis / inline-size; overflow: hidden; background: var(--line); }
+.kpis > div { display: flex; flex-wrap: wrap; gap: 1px; }
+.kpi { flex: 1 1 0; min-width: 8rem; padding: .75rem .9rem; background: var(--panel); }
+@container kpis (max-width: 41rem) {
+  .kpi { flex-basis: 30%; }
+  .big .kpi { flex-basis: 45%; }
+}
+@container kpis (max-width: 26rem) {
+  .kpi { flex-basis: 45%; }
+}
+.kpi > span:first-child { display: block; font-size: .8rem; color: var(--ink-2); }
+.kpi b { display: block; font: 600 1.2rem/1.45 var(--num); font-variant-numeric: tabular-nums; }
+.kpi b:is(.long, .short) { color: var(--ct); }
+.kpi em { margin-left: .35rem; font: 500 .8rem/1 var(--body); color: var(--ink-2); }
+.kpi small { display: block; font-size: .8rem; line-height: 1.45; color: var(--ink-2); }
+.kpis.big .kpi { padding: 1rem 1.15rem; }
+.kpis.big b { font-size: 1.9rem; line-height: 1.3; }
+
+.gauge {
+  position: relative; display: block; height: 6px; margin: .35rem 0 .2rem; border-radius: 3px;
+  background: linear-gradient(90deg, var(--track-edge) calc(var(--lo) * 1%), var(--track) 0 calc(var(--hi) * 1%), var(--track-edge) 0);
+}
+.gauge i, .odds::after { content: ""; position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+.gauge i { left: calc(var(--v) * 1%); }
+
+.notes-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem 1.5rem; padding-top: .25rem; }
+.notes-row + .fine { padding-top: .75rem !important; }
+.notes h4 { padding-bottom: .35rem !important; font: 600 .92rem/1.5 var(--body); color: var(--ink); }
+.notes ul { list-style: none; }
+.notes li { margin: 0; padding: .4rem 0; border-top: 1px solid var(--line); font-size: .88rem; line-height: 1.55; }
+.notes li small { display: block; font-size: .8rem; color: var(--ink-2); }
+.notes p { font-size: .88rem; line-height: 1.55; color: var(--ink-2); }
+.dir { margin-right: .35rem; font-size: .7rem; font-style: normal; color: var(--ct); }
+
+
+/* ========== 模擬交易頁與回測頁 ========== */
+
+.st-key-equity { padding: 1rem 1.15rem .5rem; }
+.st-key-equity [data-testid="stHtml"] .section { padding-top: 0; }
+
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.card { padding: 1.1rem 1.25rem; }
+.card p { font-size: .88rem; line-height: 1.6; }
+.card h4 { font: 600 1rem/1.4 var(--body); color: var(--ink); }
+.card h4 small { display: block; font-size: .82rem; font-weight: 400; color: var(--ink-2); }
+.card .figure { padding: .5rem 0; font-size: .85rem; color: var(--ink-2); }
+.figure b { margin-right: .2rem; font: 600 1.8rem/1.2 var(--num); font-variant-numeric: tabular-nums; color: var(--ink); }
+.figure b:is(.long, .short) { color: var(--ct); }
+.card dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; padding-top: .7rem; border-top: 1px solid var(--line); }
+.card dt { font-size: .8rem; color: var(--ink-2); }
+.card dd { font: 600 .98rem/1.4 var(--num); font-variant-numeric: tabular-nums; }
+.odds { position: relative; display: block; height: 6px; margin: .1rem 0 .6rem; border-radius: 3px; background: var(--track); }
+.odds i { display: block; width: calc(var(--hit) * 1%); height: 100%; border-radius: 3px; background: var(--ink-2); }
+.odds::after { left: calc(var(--base) * 1%); }
+.card .against { color: var(--ink-2); }
+/* 刻度條上那條直線的圖例 */
+.against::before { content: ""; display: inline-block; width: 3px; height: .8em; margin-right: .5rem; border-radius: 1px; background: var(--ink); vertical-align: -.06em; }
+
+
+/* ========== 窄螢幕 ========== */
+
+/* 平板:清單與圖表改成上下排 */
+@media (max-width: 1000px) {
+  .st-key-board [data-testid="stColumn"] { min-width: 100%; }
+}
+
+/* 手機 */
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding: 3rem 1rem 3rem; }
+
+  .st-key-hero { padding: 1.1rem .8rem; }
+  .st-key-hero [data-testid="stHorizontalBlock"] { gap: .75rem; }
+  .verdict h2 { font-size: 2.1rem; }
+  .hist, .hist-labels { gap: 3px; }
+  .hist-labels { font-size: .75rem; }
+  .picker .brick { display: grid; place-items: center; min-height: 1.75rem; padding: .2rem 0; font-size: min(.84rem, 2.8vw); }
+
+  .st-key-detail { padding: 1rem .85rem; }
+  .detail-head { gap: .3rem 1rem; }
+  .call { width: 100%; margin-left: 0; }
+
+  .cards { grid-template-columns: 1fr; }
+}
