@@ -337,6 +337,55 @@ def make_equity_chart(trades: pd.DataFrame) -> go.Figure:
     return fig
 
 
+def show_positions(positions: dict, evaluations: dict) -> None:
+    if positions:
+        rows = []
+        for symbol, pos in positions.items():
+            live = evaluations.get(symbol, {}).get("live_price")
+            rows.append(
+                {
+                    "標的": symbol,
+                    "方向": "做" + auto_trader.SIDE_NAME[pos["side"]],
+                    "進場時間": pd.Timestamp(pos["entry_time"]).strftime("%m-%d %H:%M"),
+                    "進場價": formatting.format_price(pos["entry_price"]),
+                    "停損": formatting.format_price(pos["stop"]),
+                    "現價": "—" if live is None else formatting.format_price(live),
+                    "未實現損益": "—" if live is None
+                    else f"{auto_trader.position_pnl(pos, live):+.2f} USDT",
+                }
+            )
+        st.dataframe(pd.DataFrame(rows).set_index("標的"), use_container_width=True)
+    else:
+        st.caption("沒有持倉。")
+
+
+def prepare_trades(closed: list[dict]) -> pd.DataFrame:
+    """平倉紀錄轉成依平倉時間排序的表,附累計損益。"""
+    tdf = pd.DataFrame(closed)
+    # 停損的時間取自 K 棒、沒有微秒,其他平倉有;兩種寫法混在一起要指定 ISO8601 才讀得了
+    tdf["exit_time"] = pd.to_datetime(tdf["exit_time"], format="ISO8601").dt.tz_convert(config.DISPLAY_TIMEZONE)
+    tdf["entry_time"] = pd.to_datetime(tdf["entry_time"], format="ISO8601").dt.tz_convert(config.DISPLAY_TIMEZONE)
+    tdf = tdf.sort_values("exit_time").reset_index(drop=True)
+    tdf["cumulative"] = tdf["pnl"].cumsum()
+    return tdf
+
+
+def show_trades(tdf: pd.DataFrame) -> None:
+    table = pd.DataFrame(
+        {
+            "平倉時間": tdf["exit_time"].dt.strftime("%Y-%m-%d %H:%M"),
+            "標的": tdf["symbol"],
+            "方向": "做" + tdf["side"].map(auto_trader.SIDE_NAME),
+            "進場時間": tdf["entry_time"].dt.strftime("%m-%d %H:%M"),
+            "進場價": tdf["entry_price"].map(formatting.format_price),
+            "出場價": tdf["exit_price"].map(formatting.format_price),
+            "出場原因": tdf["reason"],
+            "損益(USDT)": tdf["pnl"].map(lambda v: f"{v:+.2f}"),
+        }
+    )
+    st.dataframe(table.iloc[::-1].set_index("平倉時間"), use_container_width=True)
+
+
 st.set_page_config(page_title="Market Signal Radar", layout="wide")
 
 st.title("Market Signal Radar")
@@ -584,51 +633,56 @@ else:
     m4.metric("平均每筆", "—" if stats["avg"] is None else f"{stats['avg']:+.2f} USDT")
 
     st.markdown("**目前持倉**")
-    if positions:
-        rows = []
-        for symbol, pos in positions.items():
-            live = evaluations.get(symbol, {}).get("live_price")
-            rows.append(
-                {
-                    "標的": symbol,
-                    "方向": "做" + auto_trader.SIDE_NAME[pos["side"]],
-                    "進場時間": pd.Timestamp(pos["entry_time"]).strftime("%m-%d %H:%M"),
-                    "進場價": formatting.format_price(pos["entry_price"]),
-                    "停損": formatting.format_price(pos["stop"]),
-                    "現價": "—" if live is None else formatting.format_price(live),
-                    "未實現損益": "—" if live is None
-                    else f"{auto_trader.position_pnl(pos, live):+.2f} USDT",
-                }
-            )
-        st.dataframe(pd.DataFrame(rows).set_index("標的"), use_container_width=True)
-    else:
-        st.caption("沒有持倉。")
+    show_positions(positions, evaluations)
 
     if closed:
-        tdf = pd.DataFrame(closed)
-        tdf["exit_time"] = pd.to_datetime(tdf["exit_time"]).dt.tz_convert(config.DISPLAY_TIMEZONE)
-        tdf["entry_time"] = pd.to_datetime(tdf["entry_time"]).dt.tz_convert(config.DISPLAY_TIMEZONE)
-        tdf = tdf.sort_values("exit_time").reset_index(drop=True)
-        tdf["cumulative"] = tdf["pnl"].cumsum()
+        tdf = prepare_trades(closed)
         st.plotly_chart(make_equity_chart(tdf), use_container_width=True)
 
         with st.expander(f"每一筆交易({len(tdf)} 筆,新到舊)"):
-            table = pd.DataFrame(
-                {
-                    "平倉時間": tdf["exit_time"].dt.strftime("%Y-%m-%d %H:%M"),
-                    "標的": tdf["symbol"],
-                    "方向": "做" + tdf["side"].map(auto_trader.SIDE_NAME),
-                    "進場時間": tdf["entry_time"].dt.strftime("%m-%d %H:%M"),
-                    "進場價": tdf["entry_price"].map(formatting.format_price),
-                    "出場價": tdf["exit_price"].map(formatting.format_price),
-                    "出場原因": tdf["reason"],
-                    "損益(USDT)": tdf["pnl"].map(lambda v: f"{v:+.2f}"),
-                }
-            )
-            st.dataframe(table.iloc[::-1].set_index("平倉時間"), use_container_width=True)
+            show_trades(tdf)
 
     if trade_log.get("pending"):
         st.caption(f"🌙 有 {len(trade_log['pending'])} 行夜間事件尚未通知,會附在早上第一則 LINE。")
+
+    breakout = trade_log.get("breakout")
+    if breakout:
+        st.markdown("**規則比較:要不要加入「突破 7 天高低點」**")
+        started = pd.Timestamp(breakout["started"]).tz_convert(config.DISPLAY_TIMEZONE)
+        books = {
+            f"目前規則({config.TRADE_ENTRY_SCORE} 分開倉)": (
+                auto_trader.trades_since(closed, breakout["started"]),
+                sum(pd.Timestamp(p["entry_time"]) >= started for p in positions.values()),
+            ),
+            f"加突破規則({config.BREAKOUT_ENTRY_SCORE} 分開倉)": (
+                breakout["trades"], len(breakout["positions"]),
+            ),
+        }
+        compare = []
+        for name, (book_trades, holding) in books.items():
+            book = auto_trader.summarize(book_trades)
+            compare.append(
+                {
+                    "規則": name,
+                    "已實現損益": f"{book['total']:+.2f} USDT",
+                    "已平倉": f"{book['count']} 筆",
+                    "勝率": "—" if book["win_rate"] is None else f"{book['win_rate']:.0%}",
+                    "平均每筆": "—" if book["avg"] is None else f"{book['avg']:+.2f} USDT",
+                    "持倉中": f"{holding} 筆",
+                }
+            )
+        st.dataframe(pd.DataFrame(compare).set_index("規則"), use_container_width=True)
+        st.caption(
+            f"兩邊都只算 {started:%Y-%m-%d %H:%M} 之後進場的交易。突破規則:1 小時收盤突破前 "
+            f"{config.BREAKOUT_BARS // 24} 天高點加 1 分、跌破低點扣 1 分,其餘相同;只在這裡記錄,不發 LINE。"
+            "依回測平均每月約 5~6 筆,筆數少時的差距多半是運氣。"
+        )
+        with st.expander("突破規則的持倉與交易"):
+            show_positions(breakout["positions"], evaluations)
+            if breakout["trades"]:
+                show_trades(prepare_trades(breakout["trades"]))
+            else:
+                st.caption("還沒有已平倉的交易。")
 
 st.subheader("訊號對答案(回測)")
 st.caption(

@@ -150,15 +150,36 @@ def condition_status(df: pd.DataFrame, lookback: int | None = None) -> dict:
     return {"recent": recent, "near": near}
 
 
+def breakout_direction(df: pd.DataFrame, bars: int) -> int:
+    """最後一根已收盤 K 棒是否突破前 bars 根(不含當根)的高低點。
+
+    收盤 > 前高回 +1、收盤 < 前低回 −1,其餘(含 K 棒不足)回 0。
+    """
+    closed = df.iloc[:-1]
+    if len(closed) < bars + 1:
+        return 0
+    window = closed.iloc[-(bars + 1):-1]
+    close = closed["close"].iloc[-1]
+    if close > window["high"].max():
+        return 1
+    if close < window["low"].min():
+        return -1
+    return 0
+
+
 def evaluate(
     df: pd.DataFrame,
     symbol: str | None = None,
     zones: list | None = None,
+    breakout_bars: int | None = None,
 ) -> dict:
     """依最後一根「已收盤」K 棒計算多空分數,回傳分數、標籤與觸發理由。
 
     傳入 symbol 且該標的列在 config.VOLUME_CONFIRM_SYMBOLS 時,
     會額外用量能確認強化或削弱價格訊號。
+
+    breakout_bars 有給時多計一條突破前高/前低的規則(±1),只供並行模擬使用;
+    LINE 通知、儀表板與主帳都不傳,分數不受影響。
 
     刻意不使用最新一根 K 棒(df.iloc[-1]),因為它尚未收盤 ——
     其「收盤價」其實是即時價格,會隨每一筆成交跳動。價格落在均線附近時,
@@ -253,6 +274,13 @@ def evaluate(
             else:
                 score -= 1
                 reasons.append(f"接近日線壓力區 {band}(歷史測試 {zone.touches} 次)")
+
+    # 突破前高/前低(只供並行模擬)。放在量能確認之前,放量突破會再加強,與回測一致
+    if breakout_bars:
+        direction = breakout_direction(df, breakout_bars)
+        score += direction
+        if direction:
+            reasons.append(f"收盤{'突破' if direction == 1 else '跌破'}前 {breakout_bars} 根{'高' if direction == 1 else '低'}點")
 
     # 量能確認:量能沒有方向性,所以不獨立給分,而是調整既有價格訊號的強度。
     # 與價格規則同樣取最後一根已收盤 K 棒 —— 未收盤那根的成交量只累積了一部分,
