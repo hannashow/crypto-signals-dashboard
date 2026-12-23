@@ -175,7 +175,7 @@ def main() -> None:
         print("沒有新的訊號變化,不發送通知")
         return
 
-    # 開倉時機與強烈訊號通知相同,合併成一則訊息,不多耗 LINE 額度
+    # 訊號通知與交易事件同時發生時合併成一則訊息,節省 LINE 額度
     parts = []
     if alerts:
         parts.append(build_message(alerts))

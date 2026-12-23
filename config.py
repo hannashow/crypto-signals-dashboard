@@ -186,9 +186,13 @@ def is_quiet_hour(hour: int) -> bool:
 # 交易的標的(訊號沿用 OKX 現貨 K 線,和合約價格相近但不完全相同)
 TRADE_SYMBOLS = ["BTC/USDT", "ETH/USDT"]
 
-# 開倉門檻:分數 ≥ 此值開多、≤ 負值開空。沿用 LINE 通知門檻,
-# 開倉時機與「強烈做多/做空」通知一致,兩者合併成同一則訊息,不多耗 LINE 額度。
-TRADE_ENTRY_SCORE = ALERT_MIN_SCORE
+# 開倉門檻:分數 ≥ 此值開多、≤ 負值開空。與 LINE 通知門檻(ALERT_MIN_SCORE)各自獨立,
+# 所以收到「強烈做多/做空」(3 分起)通知時不一定會開倉。
+#
+# 2021-01 ~ 2026-12 BTC、ETH 1h 回測(每筆倉位 30 USDT,已扣手續費、未計資金費率與滑價):
+# 門檻 3 共 2441 筆、淨 −22.4 USDT;門檻 4 共 1110 筆、淨 +34.9 USDT。
+# 門檻 4 的 95% 區間仍跨過 0,不能排除是運氣,請繼續用模擬觀察。
+TRADE_ENTRY_SCORE = 4
 
 TRADE_LEVERAGE = 3            # 逐倉槓桿倍數
 TRADE_MARGIN_USDT = 10.0      # 每筆投入的保證金,倉位價值 = 保證金 × 槓桿

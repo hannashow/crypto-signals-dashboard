@@ -564,7 +564,8 @@ if trade_log_error:
     st.error(f"讀取模擬交易紀錄失敗:{trade_log_error}")
 elif trade_log is None:
     st.info(
-        "還沒有模擬交易紀錄。排程第一次執行只記錄訊號,要等訊號轉為強烈做多或強烈做空才會開第一筆。",
+        "還沒有模擬交易紀錄。排程第一次執行只記錄訊號,要等分數剛達到 "
+        f"±{config.TRADE_ENTRY_SCORE} 才會開第一筆。",
         icon="⏳",
     )
 else:

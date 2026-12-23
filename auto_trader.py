@@ -4,12 +4,14 @@
 
 交易規則(每個標的同時最多一個倉位):
 
-  開倉  訊號「剛變成」強烈做多/做空時,開多/開空。
-        只在標籤改變的那一次進場:停損出場後若訊號仍是同一個標籤,不會馬上再進,
-        要等訊號先離開再回來。第一次執行只記錄標籤、不進場,避免追進早已成立的舊訊號。
+  開倉  分數「剛達到」開倉門檻(±TRADE_ENTRY_SCORE)時,開多/開空。
+        只在達標的那一次進場:停損出場後若分數仍在門檻以上,不會馬上再進,
+        要等分數先跌回門檻內再回來。第一次執行只記錄訊號、不進場,避免追進早已成立的舊訊號。
+        判斷用分數而不是「強烈做多/做空」標籤:標籤固定從 3 分起算,
+        門檻高於 3 時,3 分升到 4 分標籤不變,看標籤就會漏掉這次進場。
   停損  價格反向 TRADE_STOP_LOSS_PCT % 出場。
   平倉  Chandelier Exit 翻到持倉的反方向時出場(趨勢結束)。
-  反手  出現反方向的強烈訊號時,先平倉再依風控決定是否開反向倉。
+  反手  分數達到反方向的開倉門檻時,先平倉再依風控決定是否開反向倉。
 
 模擬的成交方式:
   - 開倉、訊號平倉以執行當下的即時價成交(cron-job.org 在 K 棒收盤後約 2 分觸發)
@@ -39,12 +41,13 @@ SIDE_NAME = {LONG: "多", SHORT: "空"}
 # ---------- 狀態 ----------
 
 def empty_state() -> dict:
-    """positions  各標的目前的倉位
-    last_label 上次看到的訊號標籤,用來判斷訊號是否「剛」改變
-    trades     已平倉的交易紀錄
-    pending    夜間靜音時發生、還沒通知的事件(已寫成文字)
+    """positions   各標的目前的倉位
+    last_signal 上次的開倉訊號(long / short / None 未達門檻),用來判斷是否「剛」達標;
+                標的不在其中代表還沒看過
+    trades      已平倉的交易紀錄
+    pending     夜間靜音時發生、還沒通知的事件(已寫成文字)
     """
-    return {"positions": {}, "last_label": {}, "trades": [], "pending": []}
+    return {"positions": {}, "last_signal": {}, "trades": [], "pending": []}
 
 
 def load_state(path: Path | None = None) -> dict:
@@ -57,6 +60,8 @@ def load_state(path: Path | None = None) -> dict:
         return empty_state()
     state = empty_state()
     state.update(data)
+    # 舊版狀態檔記的是標籤,無法還原成分數,捨棄後第一次執行只記錄訊號、不進場
+    state.pop("last_label", None)
     return state
 
 
@@ -64,9 +69,9 @@ def save_state(state: dict, path: Path | None = None) -> None:
     """寫入狀態檔,並在同一資料夾另寫一份公開用的交易紀錄 trade_log.json。
 
     交易紀錄由排程推到 trade-log 分支,供儀表板讀取,也是快取遺失時的備份。
-    刻意不含 last_label:訊號標籤一天變好幾次,含進去就幾乎每小時都要 commit;
+    刻意不含 last_signal:訊號變動比開平倉頻繁,含進去會多出許多無謂的 commit;
     少了它,只有真的開平倉(或夜間暫存變動)時檔案才會改變。
-    用它還原狀態時 last_label 為空,第一次執行只記錄標籤、不進場,行為仍安全。
+    用它還原狀態時 last_signal 為空,第一次執行只記錄訊號、不進場,行為仍安全。
     """
     path = path or STATE_FILE
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -192,7 +197,7 @@ def process(
     """依本次的訊號更新倉位,回傳發生的事件。state 會被就地修改。
 
     evaluations 為 {標的: (含指標的 K 線, signals.evaluate 的結果)};
-    抓取失敗的標的不在其中,其倉位與標籤原封不動,下次再處理。
+    抓取失敗的標的不在其中,其倉位與上次訊號原封不動,下次再處理。
     """
     events: list[dict] = []
     halted_before = is_halted(state)
@@ -223,14 +228,14 @@ def process(
             if ev["ce_direction"] == -held:
                 close("Chandelier Exit 翻向", price, now)
 
-        # 3. 新的強烈訊號 → 開倉或反手
-        label = ev["label"]
-        prev = state["last_label"].get(symbol)
-        state["last_label"][symbol] = label
+        # 3. 分數剛達到開倉門檻 → 開倉或反手
         score = ev["score"]
         want = LONG if score >= config.TRADE_ENTRY_SCORE else SHORT if score <= -config.TRADE_ENTRY_SCORE else None
+        seen = symbol in state["last_signal"]
+        prev = state["last_signal"].get(symbol)
+        state["last_signal"][symbol] = want
 
-        if want and prev is not None and label != prev:
+        if want and seen and want != prev:
             if pos and pos["side"] != want:
                 close("反向訊號", price, now)
             if pos is None:
