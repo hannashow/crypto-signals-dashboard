@@ -266,5 +266,10 @@
       "reason": "停損"
     }
   ],
-  "pending": []
+  "pending": [],
+  "breakout": {
+    "started": "2026-12-24T00:02:44.758230+08:00",
+    "positions": {},
+    "trades": []
+  }
 }
