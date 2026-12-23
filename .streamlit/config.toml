@@ -1,19 +1,32 @@
 [theme]
-base = "light"
+base = "dark"
 
-# 強調色用於按鈕、焦點外框等互動元件
-primaryColor = "#2563eb"
+# 強調色刻意用接近白的文字色:綠與紅只留給多空,選取、焦點外框不再多用一個顏色
+primaryColor = "#E9EDF5"
 
-backgroundColor = "#f8fafc"
-# 卡片、表格標題等次要區塊的底色,與主背景拉出層次
-secondaryBackgroundColor = "#ffffff"
-textColor = "#0f172a"
+backgroundColor = "#0E1218"
+# 按鈕、選單等元件的底色,比主背景亮一階
+secondaryBackgroundColor = "#1A212C"
+textColor = "#E9EDF5"
+borderColor = "#2B3546"
 
-# 多空語意色。訊號標示與圖表漲跌都沿用這組,確保全站一致
-greenColor = "#16a34a"
-redColor = "#dc2626"
+# 多空語意色。和 style.css 的 :root、app.py 的 COLOR_* 是同一組,要一起改
+greenColor = "#36CFA8"
+redColor = "#E5484D"
 
-linkColor = "#2563eb"
+linkColor = "#6FB1FF"
 
+# st.info 預設是藍底藍字,改成中性色
+blueBackgroundColor = "#1A212C"
+blueTextColor = "#E9EDF5"
+
+dataframeHeaderBackgroundColor = "#141922"
+dataframeBorderColor = "#252E3D"
+
+# 英文與數字用 IBM Plex(從 Google Fonts 載入),標題與數字用較窄的 Condensed;
+# 中文用各系統內建的黑體
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif"
+headingFont = "IBM Plex Sans Condensed:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;500;600;700&display=swap, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif"
 headingFontWeights = [700, 700, 600]
 baseFontSize = 15
+baseRadius = "6px"
