@@ -113,6 +113,7 @@ def main() -> None:
     # 只檢查會通知或自動交易的標的,其餘標的僅在儀表板顯示,不必在此耗用 API 呼叫
     watch = list(dict.fromkeys(config.ALERT_SYMBOLS + config.TRADE_SYMBOLS))
     evaluations: dict[str, tuple[pd.DataFrame, dict]] = {}
+    breakout_evaluations: dict[str, tuple[pd.DataFrame, dict]] = {}
     results = data_fetcher.fetch_all(watch)
     for symbol, result in results.items():
         if isinstance(result, Exception):
@@ -127,6 +128,13 @@ def main() -> None:
         ev = signals.evaluate(df, symbol, zones)
         print(f"{symbol} {ev['label']}(分數 {ev['score']})")
         evaluations[symbol] = (df, ev)
+        if symbol in config.TRADE_SYMBOLS:
+            # 並行模擬用的分數,只交給 auto_trader;出錯不能影響通知與主帳
+            try:
+                breakout_ev = signals.evaluate(df, symbol, zones, breakout_bars=config.BREAKOUT_BARS)
+                breakout_evaluations[symbol] = (df, breakout_ev)
+            except Exception as exc:
+                print(f"　{symbol} 突破規則計分失敗(不影響主帳):{exc}")
 
         if symbol not in config.ALERT_SYMBOLS:
             continue
@@ -153,7 +161,10 @@ def main() -> None:
     quiet = config.is_quiet_hour(now.hour)
     trade_error = None
     try:
-        trade_text = auto_trader.run(evaluations, dry_run=dry_run, quiet=quiet, now=now)
+        trade_text = auto_trader.run(
+            evaluations, dry_run=dry_run, quiet=quiet, now=now,
+            breakout_evaluations=breakout_evaluations,
+        )
     except Exception as exc:
         trade_text = None
         trade_error = f"⚠️ 自動交易執行失敗:{exc}"

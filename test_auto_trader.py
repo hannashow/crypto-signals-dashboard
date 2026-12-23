@@ -292,3 +292,59 @@ def test_summarize():
     assert s["win_rate"] == pytest.approx(2 / 3)
     assert s["total"] == pytest.approx(1.5) and s["worst"] == -1.0
     assert at.summarize([])["win_rate"] is None
+
+
+# ---------- 並行模擬(突破規則) ----------
+
+def test_breakout_direction_uses_closed_bar_and_excludes_itself():
+    base = [(100, 105, 95, 100)] * 5
+    forming = (100, 999, 1, 100)          # 形成中的 K 棒不參與
+    assert signals.breakout_direction(bars(base + [(100, 120, 99, 106), forming]), 5) == 1
+    assert signals.breakout_direction(bars(base + [(100, 101, 80, 94), forming]), 5) == -1
+    # 影線超過但收盤沒突破,不算
+    assert signals.breakout_direction(bars(base + [(100, 120, 80, 105), forming]), 5) == 0
+    # 前高落在視窗之外就不看;K 棒不足回 0
+    assert signals.breakout_direction(bars([(100, 200, 95, 100)] + base + [(100, 107, 99, 106), forming]), 5) == 1
+    assert signals.breakout_direction(bars(base + [forming]), 5) == 0
+
+
+def test_breakout_window_fits_fetched_bars():
+    assert config.BREAKOUT_BARS + 2 <= config.OHLCV_LIMIT
+
+
+def test_breakout_book_is_independent(state_file):
+    df = bars([(100, 101, 99, 100)])
+    run = lambda main, brk: at.run({SYM: (df, ev(main, 100))}, now=T0, breakout_evaluations={SYM: (df, ev(brk, 100))})
+    assert run(1, 1) is None
+    assert run(3, 4) is None                       # 突破帳 4 分未達門檻 5
+    assert at.load_state()["breakout"]["positions"] == {}
+    assert run(3, 5) is None                       # 只有突破帳開倉,不發通知
+    state = at.load_state()
+    assert state["positions"] == {} and state["pending"] == []
+    assert state["breakout"]["positions"][SYM]["side"] == at.LONG
+    log = json.loads(state_file.with_name(at.LOG_FILE_NAME).read_text(encoding="utf-8"))
+    assert set(log["breakout"]) == {"started", "positions", "trades"}
+
+
+def test_breakout_failure_keeps_main_book(state_file):
+    df = bars([(100, 101, 99, 100)])
+    at.run({SYM: (df, ev(1, 100))}, now=T0, breakout_evaluations={SYM: (df, ev(1, 100))})
+    before = at.load_state()["breakout"]
+    text = at.run({SYM: (df, ev(4, 100))}, now=T0, breakout_evaluations={SYM: (df, {})})
+    assert "開多" in text
+    state = at.load_state()
+    assert state["positions"][SYM]["side"] == at.LONG and state["breakout"] == before
+
+
+def test_breakout_restored_from_log_does_not_enter_immediately(state_file):
+    book = {"started": T0.isoformat(), "positions": {}, "trades": []}
+    state_file.write_text(json.dumps({"positions": {}, "trades": [], "pending": [], "breakout": book}), encoding="utf-8")
+    df = bars([(100, 101, 99, 100)])
+    at.run({SYM: (df, ev(1, 100))}, now=T0, breakout_evaluations={SYM: (df, ev(5, 100))})
+    state = at.load_state()["breakout"]
+    assert state["positions"] == {} and state["started"] == T0.isoformat()
+
+
+def test_trades_since():
+    old, new = ({"entry_time": (T0 + pd.Timedelta(hours=h)).isoformat()} for h in (-1, 0))
+    assert at.trades_since([old, new], T0.isoformat()) == [new]

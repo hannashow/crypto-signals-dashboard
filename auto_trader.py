@@ -13,6 +13,10 @@
   平倉  Chandelier Exit 翻到持倉的反方向時出場(趨勢結束)。
   反手  分數達到反方向的開倉門檻時,先平倉再依風控決定是否開反向倉。
 
+並行模擬(突破規則):狀態裡的 "breakout" 是另一本完全獨立的帳,交易規則相同,
+只差在計分多一條突破前高/前低、開倉門檻用 BREAKOUT_ENTRY_SCORE。
+只記錄供儀表板比較,不發 LINE;它出錯也不影響主帳。
+
 模擬的成交方式:
   - 開倉、訊號平倉以執行當下的即時價成交(cron-job.org 在 K 棒收盤後約 2 分觸發)
   - 停損以 K 棒高低點判斷,模擬交易所端的停損單:即使夜間沒有排程,
@@ -21,6 +25,7 @@
   - 手續費按 TRADE_FEE_RATE 雙邊計算;資金費率與滑價沒有計入
 """
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -46,8 +51,15 @@ def empty_state() -> dict:
                 標的不在其中代表還沒看過
     trades      已平倉的交易紀錄
     pending     夜間靜音時發生、還沒通知的事件(已寫成文字)
+
+    並行模擬第一次執行後另有 breakout,見 empty_breakout()
     """
     return {"positions": {}, "last_signal": {}, "trades": [], "pending": []}
+
+
+def empty_breakout(now: pd.Timestamp) -> dict:
+    """並行模擬的帳。started 是起跑時間,比較時主帳只算這之後進場的交易。"""
+    return {"started": now.isoformat(), "positions": {}, "last_signal": {}, "trades": []}
 
 
 def load_state(path: Path | None = None) -> dict:
@@ -76,6 +88,8 @@ def save_state(state: dict, path: Path | None = None) -> None:
     path = path or STATE_FILE
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     log = {key: state[key] for key in ("positions", "trades", "pending")}
+    if "breakout" in state:
+        log["breakout"] = {k: state["breakout"][k] for k in ("started", "positions", "trades")}
     path.with_name(LOG_FILE_NAME).write_text(
         json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -94,6 +108,12 @@ def summarize(trades: list[dict]) -> dict:
         "best": max(pnls) if pnls else None,
         "worst": min(pnls) if pnls else None,
     }
+
+
+def trades_since(trades: list[dict], start: str) -> list[dict]:
+    """start 之後(含)才進場的交易,讓兩本帳在同一段期間比較。"""
+    begin = pd.Timestamp(start)
+    return [t for t in trades if pd.Timestamp(t["entry_time"]) >= begin]
 
 
 def trade_mode() -> str:
@@ -193,14 +213,17 @@ def process(
     evaluations: dict[str, tuple[pd.DataFrame, dict]],
     state: dict,
     now: pd.Timestamp,
+    entry_score: int | None = None,
 ) -> list[dict]:
     """依本次的訊號更新倉位,回傳發生的事件。state 會被就地修改。
 
     evaluations 為 {標的: (含指標的 K 線, signals.evaluate 的結果)};
     抓取失敗的標的不在其中,其倉位與上次訊號原封不動,下次再處理。
+    entry_score 為開倉門檻,省略時用 TRADE_ENTRY_SCORE。
     """
     events: list[dict] = []
     halted_before = is_halted(state)
+    threshold = config.TRADE_ENTRY_SCORE if entry_score is None else entry_score
 
     for symbol in config.TRADE_SYMBOLS:
         if symbol not in evaluations:
@@ -230,7 +253,7 @@ def process(
 
         # 3. 分數剛達到開倉門檻 → 開倉或反手
         score = ev["score"]
-        want = LONG if score >= config.TRADE_ENTRY_SCORE else SHORT if score <= -config.TRADE_ENTRY_SCORE else None
+        want = LONG if score >= threshold else SHORT if score <= -threshold else None
         seen = symbol in state["last_signal"]
         prev = state["last_signal"].get(symbol)
         state["last_signal"][symbol] = want
@@ -319,17 +342,36 @@ def format_message(
     return "\n".join(out)
 
 
+def process_breakout(
+    evaluations: dict[str, tuple[pd.DataFrame, dict]], state: dict, now: pd.Timestamp
+) -> None:
+    """更新並行模擬的帳。先在副本上處理,出錯時整本帳維持原狀,不影響主帳。"""
+    try:
+        book = copy.deepcopy(state.get("breakout")) or empty_breakout(now)
+        book.setdefault("last_signal", {})   # 由公開紀錄還原時沒有這個欄位
+        events = process(evaluations, book, now, config.BREAKOUT_ENTRY_SCORE)
+    except Exception as exc:
+        print(f"⚠️ 突破規則並行模擬失敗(不影響主帳):{exc}")
+        return
+    state["breakout"] = book
+    for line in event_lines(events):
+        print(f"[突破規則] {line}")
+
+
 def run(
     evaluations: dict[str, tuple[pd.DataFrame, dict]],
     dry_run: bool = False,
     quiet: bool = False,
     now: pd.Timestamp | None = None,
+    breakout_evaluations: dict[str, tuple[pd.DataFrame, dict]] | None = None,
 ) -> str | None:
     """執行一輪自動交易,回傳要附加到 LINE 訊息的文字,沒有要說的則回 None。
 
     quiet(夜間靜音)時照常交易,但不回傳文字:事件寫成文字暫存在
     state["pending"],等白天第一次執行時一併回傳。暫存要等 LINE 送出成功後
     由呼叫端呼叫 ack_pending() 才清除,送失敗下次會再附上。
+
+    breakout_evaluations 為加上突破規則的評估結果,有給才更新並行模擬。
 
     倉位狀態在交易處理完就寫入,不等 LINE 送出:倉位是否存在不能取決於
     通知有沒有送達(實盤時訂單已經成交,狀態必須跟著更新)。
@@ -346,6 +388,8 @@ def run(
     state = load_state()
     now = now if now is not None else pd.Timestamp.now(tz=config.DISPLAY_TIMEZONE)
     events = process(evaluations, state, now)
+    if breakout_evaluations:
+        process_breakout(breakout_evaluations, state, now)
     if quiet and events:
         state["pending"].extend(event_lines(events, stamp=f"{now:%H:%M}"))
     if dry_run:
