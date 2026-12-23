@@ -1,28 +1,5 @@
 {
-  "positions": {
-    "BTC/USDT": {
-      "side": "long",
-      "qty": 0.000622467336026542,
-      "entry_price": 48195.3,
-      "entry_time": "2026-12-23T06:02:40.552434+08:00",
-      "entry_bar": "2026-12-23T06:00:00+08:00",
-      "stop": 46267.488,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
-    },
-    "ETH/USDT": {
-      "side": "long",
-      "qty": 0.01931222721479059,
-      "entry_price": 1553.42,
-      "entry_time": "2026-12-23T06:02:40.552434+08:00",
-      "entry_bar": "2026-12-23T06:00:00+08:00",
-      "stop": 1491.2832,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
-    }
-  },
+  "positions": {},
   "trades": [
     {
       "symbol": "ETH/USDT",
@@ -265,6 +242,28 @@
       "exit_time": "2026-12-23T05:02:39.854819+08:00",
       "pnl": -0.8085852446096963,
       "reason": "Chandelier Exit 翻向"
+    },
+    {
+      "symbol": "BTC/USDT",
+      "side": "long",
+      "qty": 0.000622467336026542,
+      "entry_price": 48195.3,
+      "entry_time": "2026-12-23T06:02:40.552434+08:00",
+      "exit_price": 46267.488,
+      "exit_time": "2026-12-23T22:00:00+08:00",
+      "pnl": -1.2352800000000033,
+      "reason": "停損"
+    },
+    {
+      "symbol": "ETH/USDT",
+      "side": "long",
+      "qty": 0.01931222721479059,
+      "entry_price": 1553.42,
+      "entry_time": "2026-12-23T06:02:40.552434+08:00",
+      "exit_price": 1491.2832,
+      "exit_time": "2026-12-23T22:00:00+08:00",
+      "pnl": -1.2352799999999997,
+      "reason": "停損"
     }
   ],
   "pending": []
