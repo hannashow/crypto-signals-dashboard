@@ -292,7 +292,19 @@
   "pending": [],
   "breakout": {
     "started": "2026-12-24T00:02:44.758230+08:00",
-    "positions": {},
+    "positions": {
+      "ETH/USDT": {
+        "side": "long",
+        "qty": 0.018656136314169337,
+        "entry_price": 1608.05,
+        "entry_time": "2026-12-25T19:02:37.070039+08:00",
+        "entry_bar": "2026-12-25T19:00:00+08:00",
+        "stop": 1543.7279999999998,
+        "margin": 10.0,
+        "leverage": 3,
+        "entry_fee": 0.018
+      }
+    },
     "trades": []
   }
 }
