@@ -573,6 +573,6 @@ LINE 憑證以 GitHub Secrets 提供:`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID
   - 若通知又停了,先檢查:`gh api repos/hannashow/crypto-signals-dashboard/actions/workflows --jq '.workflows[] | "\(.name) \(.state)"'`,狀態不是 `active` 就用 `gh workflow enable` 重新啟用,再到 cron-job.org 確認 job 沒被停用。
 - **cron-job.org 的 GitHub token 有到期日。** 到期後會收到 401,job 連續失敗後被自動停用,通知同樣無聲無息地停掉。建議把到期日記在行事曆上。
 - **`gh` 的登入帳號必須是 repo 擁有者(`hannashow`)。** 曾因登入成另一個帳號而只有唯讀權限,啟用 workflow 與推送都被 403 擋下。`gh auth login` 走瀏覽器授權時會沿用瀏覽器當下登入的 GitHub 帳號,要換帳號需先登出或用無痕視窗,再以 `gh auth switch --user hannashow` 切換。
-- **修改 `app.py` 以外的檔案後,Streamlit Cloud 需手動 Reboot。** Streamlit 重跑 `app.py` 時不會重新載入已 import 的模組,新舊程式碼混用會產生 TypeError 之類的錯誤。改了 `.streamlit/config.toml` 而佈景沒跟著變時,一樣 Reboot;`style.css` 不用,每次重跑都會重新讀取。
+- **Streamlit Cloud 拉下新程式後只重跑 `app.py`,不會重新載入已 import 的模組。** 新舊程式碼混用會產生 TypeError 之類的錯誤(2026-12-27 合併 PR #4 後實際發生過)。所以 `app.py` 開頭的 `forget_old_modules` 會在檔案有更新時清掉舊的模組,不需要手動 Reboot。改了 `.streamlit/config.toml` 而佈景沒跟著變時仍要 Reboot;`style.css` 不用,每次重跑都會重新讀取。
 - **Binance 與 Bybit 封鎖雲端主機 IP**(451 / 403),故資料來源使用 OKX。
 - **未使用 ccxt。** ccxt 抓資料前會載入交易所全部市場定義(OKX 逾四千個),記憶體開銷對 Streamlit Cloud 免費方案偏重,改為直接呼叫 OKX REST API。

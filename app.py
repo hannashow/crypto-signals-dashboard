@@ -1,5 +1,6 @@
 """Market Signal Radar — 多空訊號儀表板(Streamlit)。"""
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,16 +10,32 @@ import requests
 import streamlit as st
 from plotly.subplots import make_subplots
 
-import alert_log
-import auto_trader
-import backtest
-import config
-import data_fetcher
-import formatting
-import indicators
-import levels
-import signals
-import ui
+SOURCES = sorted(Path(__file__).parent.glob("*.py"))
+
+
+@st.cache_resource(max_entries=1, show_spinner=False)
+def forget_old_modules(version: list[int]) -> None:
+    """程式更新後第一次執行時,清掉記憶體裡舊版的模組,下面的 import 才會載入新版。
+
+    Streamlit Cloud 拉下新程式後只重跑 app.py,不會重新載入已經 import 的模組,
+    新舊混用就會出錯。version 是每個檔案的修改時間,沒變就不會再執行。
+    """
+    for path in SOURCES:
+        sys.modules.pop(path.stem, None)
+
+
+forget_old_modules([path.stat().st_mtime_ns for path in SOURCES])
+
+import alert_log  # noqa: E402
+import auto_trader  # noqa: E402
+import backtest  # noqa: E402
+import config  # noqa: E402
+import data_fetcher  # noqa: E402
+import formatting  # noqa: E402
+import indicators  # noqa: E402
+import levels  # noqa: E402
+import signals  # noqa: E402
+import ui  # noqa: E402
 
 # 手機瀏覽器(Android、iPhone)的 User-Agent 都帶有 Mobi
 IS_MOBILE = "Mobi" in (st.context.headers.get("User-Agent") or "")
