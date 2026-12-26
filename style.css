@@ -75,7 +75,7 @@
 .fine { font-size: .8rem; line-height: 1.6; }
 .brand p, .lead span, .fine { color: color-mix(in srgb, currentColor 66%, transparent); }
 
-.st-key-hero, .st-key-watchbox, .st-key-detail, .st-key-equity, .notice, .kpis, .card {
+.st-key-hero, .st-key-watchbox, .st-key-detail, .st-key-equity, .notice, .kpis, .card, .records {
   border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink);
 }
 [data-testid="stHtml"] .notice { padding: .6rem .9rem; font-size: .87rem; line-height: 1.6; }
@@ -151,6 +151,7 @@
 .meter i { height: 4px; border-radius: 1px; background: var(--track); }
 .meter i:nth-child(3) { margin-right: 2px; }
 .meter i.on { background: var(--c); }
+.sig small { display: block; padding-top: .4rem; font: 500 .8rem/1.2 var(--num); color: var(--ink-2); }
 
 
 /* ========== 訊號頁:單一標的 ========== */
@@ -164,6 +165,7 @@
 .now small { font: 600 .95rem/1 var(--num); color: var(--ct); }
 .call { display: flex; align-items: center; gap: .6rem; margin-left: auto; font-size: .9rem; color: var(--ink-2); }
 .call .tag { padding: .3rem .75rem; font-size: .95rem; }
+.detail-head .fine { width: 100%; }
 
 /* 格線是 1px 間隙透出的底色;放不下一整排時改成每排 3 格或 2 格,最後一排會撐滿 */
 .kpis { container: kpis / inline-size; overflow: hidden; background: var(--line); }
@@ -199,6 +201,16 @@
 .notes li small { display: block; font-size: .8rem; color: var(--ink-2); }
 .notes p { font-size: .88rem; line-height: 1.55; color: var(--ink-2); }
 .dir { margin-right: .35rem; font-size: .7rem; font-style: normal; color: var(--ct); }
+
+
+/* ========== 通知成績單 ========== */
+
+.records { padding: .35rem 1.15rem .9rem; }
+.record { display: grid; grid-template-columns: 6.2rem 3rem minmax(4rem, 1fr) 8.5rem; align-items: center; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.record .odds { margin: 0; }
+.record > b { font: 600 1.2rem/1 var(--num); font-variant-numeric: tabular-nums; }
+.record > small { font-size: .8rem; color: var(--ink-2); }
+.records .fine { padding-top: .7rem; }
 
 
 /* ========== 模擬交易頁與回測頁 ========== */
@@ -246,6 +258,9 @@
   .st-key-detail { padding: 1rem .85rem; }
   .detail-head { gap: .3rem 1rem; }
   .call { width: 100%; margin-left: 0; }
+
+  .record { grid-template-columns: 5.2rem 2.6rem 1fr; gap: .2rem .8rem; }
+  .record > small { grid-column: 3; }
 
   .cards { grid-template-columns: 1fr; }
 }

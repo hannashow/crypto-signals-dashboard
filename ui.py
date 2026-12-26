@@ -47,6 +47,10 @@ def ticker(symbol: str) -> str:
     return symbol.partition("/")[0]
 
 
+def tickers(symbols: list[str]) -> str:
+    return "、".join(ticker(symbol) for symbol in symbols)
+
+
 def signed(value: float, digits: int = 0) -> str:
     """帶正負號的數字。負號用和加號等寬的「−」,四捨五入後是 0 就不帶號。"""
     if round(value, digits) == 0:
@@ -152,9 +156,12 @@ def meter(score: int) -> str:
     return f'<span class="meter {tone(score)}" aria-hidden="true">{cells}</span>'
 
 
-def watch_item(symbol: str, ev: dict, closes: list[float]) -> str:
+def watch_item(symbol: str, ev: dict, closes: list[float], record: dict | None) -> str:
+    """清單的一列。record 是這個標的過去通知的統計(alert_log.summarize),沒發過通知的為 None。"""
     change = live_change(ev)
-    bell = '<i class="bell" role="img" aria-label="會發 LINE 通知"></i>' if symbol in config.ALERT_SYMBOLS else ""
+    notified = symbol in config.ALERT_SYMBOLS + config.DIGEST_SYMBOLS
+    bell = '<i class="bell" role="img" aria-label="會發 LINE 通知"></i>' if notified else ""
+    hit = f'<small>通知命中 {record["hit"]:.0f}%</small>' if record and record["done"] else ""
     return (
         f'<button type="button" class="item" data-symbol="{escape(symbol)}">'
         f'<span class="id"><b>{escape(ticker(symbol))}{bell}</b><small>{escape(SYMBOL_NAMES.get(symbol, ""))}</small></span>'
@@ -162,18 +169,21 @@ def watch_item(symbol: str, ev: dict, closes: list[float]) -> str:
         f'<span class="px"><b>{formatting.format_price(ev["live_price"])}</b>'
         f'<small class="{tone(change)}">{signed(change, 2)}%</small></span>'
         f'<span class="sig"><span>{tag(ev["label"])}<b class="{tone(ev["score"])}">{signed(ev["score"])}</b></span>'
-        f'{meter(ev["score"])}</span></button>'
+        f'{meter(ev["score"])}{hit}</span></button>'
     )
 
 
-def watchlist(evaluations: dict, frames: dict) -> str:
+def watchlist(evaluations: dict, frames: dict, records: dict) -> str:
     items = "".join(
-        watch_item(symbol, ev, frames[symbol]["close"].tail(SPARK_BARS).tolist())
+        watch_item(symbol, ev, frames[symbol]["close"].tail(SPARK_BARS).tolist(), records.get(symbol))
         for symbol, ev in evaluations.items()
     )
+    about_hit = "「通知命中」是過去的 LINE 通知在 24 小時後方向對的比例,隨便挑大約會對一半。" if records else ""
     return (
         f'<div class="items">{items}</div>'
-        '<p class="fine">漲跌幅是現價和最近一根已收盤 K 棒相比。<i class="bell"></i> 的標的會發 LINE 通知,其餘只在這裡顯示。</p>'
+        '<p class="fine">漲跌幅是現價和最近一根已收盤 K 棒相比。'
+        f'<i class="bell"></i> 會發 LINE 通知:{tickers(config.ALERT_SYMBOLS)} 訊號一變就發,'
+        f"{tickers(config.DIGEST_SYMBOLS)} 每天早上整理成一則。{about_hit}</p>"
     )
 
 
@@ -185,13 +195,19 @@ def live_change(ev: dict) -> float:
     return round((ev["live_price"] / ev["price"] - 1) * 100, 2)
 
 
-def detail_head(symbol: str, ev: dict) -> str:
+def detail_head(symbol: str, ev: dict, record: dict | None) -> str:
     change = live_change(ev)
+    past = ""
+    if record and record["done"]:
+        past = (
+            f'<p class="fine">過去 {record["done"]} 次 LINE 通知,24 小時後方向對 {record["hit"]:.0f}%'
+            f'(隨便挑 {record["base"]:.0f}%)</p>'
+        )
     return (
         f'<div class="detail-head"><h2>{escape(ticker(symbol))}<small>{escape(SYMBOL_NAMES.get(symbol, ""))}</small></h2>'
         f'<div class="now"><b>{formatting.format_price(ev["live_price"])}</b>'
         f'<small class="{tone(change)}">{signed(change, 2)}%</small></div>'
-        f'<div class="call">{tag(ev["label"])}{signed(ev["score"])} 分</div></div>'
+        f'<div class="call">{tag(ev["label"])}{signed(ev["score"])} 分</div>{past}</div>'
     )
 
 
@@ -267,17 +283,32 @@ def book_card(name: str, rule: str, stats: dict, holding: int) -> str:
     )
 
 
-def odds_card(name: str, count: int, horizon: str, hit: float | None, base: float | None, verdict: str) -> str:
+def odds_bar(hit: float | None, base: float | None) -> str:
     """方向對的比例(長條)對照隨便挑的比例(直線)。"""
-    bar = ""
-    if hit is not None and base is not None:
-        bar = f'<span class="odds" style="--hit:{hit:.1f}; --base:{base:.1f}" aria-hidden="true"><i></i></span>'
+    if hit is None or base is None:
+        return ""
+    return f'<span class="odds" style="--hit:{hit:.1f}; --base:{base:.1f}" aria-hidden="true"><i></i></span>'
+
+
+def odds_card(name: str, count: int, horizon: str, hit: float | None, base: float | None, verdict: str) -> str:
     return (
         f'<div class="card"><h4>{escape(name)}<small>{count} 次</small></h4>'
-        f'<p class="figure"><b>{"—" if hit is None else f"{hit:.0f}%"}</b> {escape(horizon)}方向對</p>{bar}'
+        f'<p class="figure"><b>{"—" if hit is None else f"{hit:.0f}%"}</b> {escape(horizon)}方向對</p>{odds_bar(hit, base)}'
         f'<p class="against">隨便挑一根往同方向:{"—" if base is None else f"{base:.0f}%"}</p>'
         f"<p>{escape(verdict)}</p></div>"
     )
+
+
+def record_rows(records: dict) -> str:
+    """通知成績單:每個標的一列,方向對的比例對照隨便挑。records 是 {標的: alert_log.summarize 的結果}。"""
+    rows = "".join(
+        f'<div class="record"><span class="id"><b>{escape(ticker(symbol))}</b>'
+        f'<small>{escape(SYMBOL_NAMES.get(symbol, ""))}</small></span><b>{record["hit"]:.0f}%</b>'
+        f'{odds_bar(record["hit"], record["base"])}<small>{record["done"]} 次,隨便挑 {record["base"]:.0f}%</small></div>'
+        for symbol, record in records.items()
+        if record["done"]
+    )
+    return f'<div class="records">{rows}<p class="fine against">隨便挑</p></div>'
 
 
 # ---------- 可以點的標的 ----------

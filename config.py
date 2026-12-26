@@ -6,8 +6,8 @@ import os
 # OKX 實測可從 GitHub Actions / Streamlit Cloud 存取,且有股票永續合約。
 # symbol 格式為 ccxt 慣例,":USDT" 後綴代表永續合約(perpetual swap)。
 #
-# SYMBOLS 是儀表板顯示的完整清單;ALERT_SYMBOLS 是其中會發 LINE 通知的子集。
-# 兩者分開是因為 LINE 免費額度每月僅 200 則,標的越多通知越多,
+# SYMBOLS 是儀表板顯示的完整清單;ALERT_SYMBOLS 與 DIGEST_SYMBOLS 是其中會發 LINE
+# 通知的子集。分開是因為 LINE 免費額度每月僅 200 則,標的越多通知越多,
 # 全部都通知會超量。不通知的標的仍可隨時打開儀表板查看。
 SYMBOLS = [
     "BTC/USDT",         # 比特幣(現貨)
@@ -24,15 +24,27 @@ SYMBOLS = [
     "SPCX/USDT:USDT",   # OKX 上架的 SPCX 合約
 ]
 
-# 會發送 LINE 通知的標的。其餘標的只在儀表板顯示。
+# 每小時檢查、訊號一有變化就發 LINE 的標的。
 ALERT_SYMBOLS = [
     "BTC/USDT",
     "ETH/USDT",
+]
+
+# 股票早報:這些標的不即時通知,改成每天早上整理成一則。
+# 美股盤中(台灣 21:30–05:00)大半落在夜間靜音時段,即時通知多半發在休市的時候:
+# 2026-09-27 ~ 12-26 實際發出的 172 次股票通知,只有 38 次在盤中,41 次在週末或假日。
+DIGEST_SYMBOLS = [
     "MU/USDT:USDT",
     "QQQ/USDT:USDT",
     "MRVL/USDT:USDT",
     "DRAM/USDT:USDT",
 ]
+
+# 早報的發送時間(台灣時間)。這時間之後的第一次執行就發,發送失敗時下一次執行會再試,
+# 到 DIGEST_DEADLINE 為止;前一晚美股沒開盤(週日、週一和美股假日隔天)就不發。
+# 每小時的排程在第 2 分執行,對不上 08:55,所以由 workflow 的 digest-timer 等到那時再執行一次。
+DIGEST_TIME = "08:55"
+DIGEST_DEADLINE = "12:00"
 
 # K 線時框(1 小時)
 # 與每小時檢查一次的排程對齊,每次檢查剛好有一根新收盤的 K 棒。
@@ -216,9 +228,9 @@ TRADE_MAX_ENTRIES_PER_DAY = 4  # 每天(台灣時間)最多開幾次倉,平倉�
 # 要恢復就把數字調高,不需另外清除狀態。
 TRADE_MAX_LOSS_USDT = 20.0
 
-# 儀表板讀取模擬交易紀錄的位置:排程把 trade_log.json 推到 trade-log 分支。
-# raw.githubusercontent.com 本身有約 5 分鐘快取,儀表板看到的會稍有延遲。
-# 本機測試可用環境變數 TRADE_LOG_URL 指向其他位置。
-TRADE_LOG_URL = os.environ.get("TRADE_LOG_URL") or (
-    "https://raw.githubusercontent.com/hannashow/crypto-signals-dashboard/trade-log/trade_log.json"
-)
+# 儀表板讀取模擬交易紀錄與通知成績單的位置:排程把 trade_log.json、alert_log.json
+# 推到 trade-log 分支。raw.githubusercontent.com 本身有約 5 分鐘快取,儀表板看到的
+# 會稍有延遲。本機測試可用同名的環境變數指向其他位置。
+_LOG_BRANCH_URL = "https://raw.githubusercontent.com/hannashow/crypto-signals-dashboard/trade-log"
+TRADE_LOG_URL = os.environ.get("TRADE_LOG_URL") or f"{_LOG_BRANCH_URL}/trade_log.json"
+ALERT_LOG_URL = os.environ.get("ALERT_LOG_URL") or f"{_LOG_BRANCH_URL}/alert_log.json"
