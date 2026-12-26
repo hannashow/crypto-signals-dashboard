@@ -6,3 +6,4 @@ venv/
 .alert_state.json
 .trade_state.json
 trade_log.json
+alert_log.json

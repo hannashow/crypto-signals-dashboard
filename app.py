@@ -9,6 +9,7 @@ import requests
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import alert_log
 import auto_trader
 import backtest
 import config
@@ -370,6 +371,19 @@ def load_zones(symbol: str, price: float) -> list:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
+def load_alerts() -> pd.DataFrame:
+    """讀取排程推到 trade-log 分支的通知紀錄,每次通知一列。
+
+    剛上線、排程還沒跑過時分支上沒有這個檔,GitHub 回 404,先用 repo 裡的起始資料。
+    """
+    response = requests.get(config.ALERT_LOG_URL, timeout=15)
+    if response.status_code == 404:
+        return alert_log.to_frame(alert_log.load(alert_log.SEED_FILE))
+    response.raise_for_status()
+    return alert_log.to_frame(response.json())
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def load_trade_log() -> dict | None:
     """讀取排程推到 trade-log 分支的模擬交易紀錄。
 
@@ -426,8 +440,8 @@ def make_equity_chart(trades: pd.DataFrame) -> go.Figure:
 
 # 表格裡代表方向的文字 → 顏色
 SIDE_COLOR = {
-    **dict.fromkeys(["多", "多頭", "做多", "訊號線上"], COLOR_UP_TEXT),
-    **dict.fromkeys(["空", "空頭", "做空", "訊號線下"], COLOR_DOWN_TEXT),
+    **dict.fromkeys(["多", "多頭", "做多", "強烈做多", "訊號線上"], COLOR_UP_TEXT),
+    **dict.fromkeys(["空", "空頭", "做空", "強烈做空", "訊號線下"], COLOR_DOWN_TEXT),
 }
 
 
@@ -508,6 +522,32 @@ def show_trades(tdf: pd.DataFrame) -> None:
     )
 
 
+def show_alerts(alerts: pd.DataFrame) -> None:
+    """每一次 LINE 通知和之後的漲跌,新到舊。"""
+    change = alerts["change_24"]
+    table = pd.DataFrame(
+        {
+            "通知時間": alerts["time"].dt.strftime("%m-%d %H:%M"),
+            "標的": alerts["symbol"].map(ui.ticker),
+            "訊號": alerts["score"].map(signals._label_for_score),
+            "24 小時後": change,
+            "結果": np.where(change.isna(), "—", np.where(change * alerts["direction"] > 0, "對", "錯")),
+            "4 小時後": alerts["change_4"],
+            "當時價格": alerts["price"].map(formatting.format_price),
+        }
+    )
+    changes = ["24 小時後", "4 小時後"]
+    st.dataframe(
+        table.iloc[::-1].style.map(color_side, subset=["訊號"])
+        .map(color_sign, subset=changes)
+        .format(lambda value: f"{ui.signed(value, 2)}%", subset=changes, na_rep="等結果"),
+        width="stretch",
+        height=460,
+        hide_index=True,
+        placeholder="等結果",
+    )
+
+
 def section(title: str) -> None:
     st.html(f'<h3 class="section">{title}</h3>')
 
@@ -528,9 +568,11 @@ def show_picker(key: str, html: str, height: str = "content") -> None:
     )
 
 
-def show_detail(symbol: str, ev: dict, df: pd.DataFrame, zones: list, timeframe: str) -> None:
-    """單一標的:K 線圖、指標數值與判斷理由。"""
-    st.html(ui.detail_head(symbol, ev))
+def show_detail(
+    symbol: str, ev: dict, df: pd.DataFrame, zones: list, timeframe: str, record: dict | None
+) -> None:
+    """單一標的:K 線圖、指標數值與判斷理由。record 是過去 LINE 通知的統計。"""
+    st.html(ui.detail_head(symbol, ev, record))
     st.plotly_chart(
         make_candlestick_chart(df, symbol, zones),
         width="stretch",
@@ -616,7 +658,9 @@ def show_table(evaluations: dict, indicator_dfs: dict) -> None:
                     if ev["near_zone"]
                     else "—"
                 ),
-                "LINE": "✓" if symbol in config.ALERT_SYMBOLS else "",
+                "LINE": (
+                    "即時" if symbol in config.ALERT_SYMBOLS else "早報" if symbol in config.DIGEST_SYMBOLS else ""
+                ),
             }
         )
     table = pd.DataFrame(rows).set_index("標的").astype({"量能": float, "CE 停損": float})
@@ -686,7 +730,20 @@ with st.spinner("抓取資料並計算指標中..."):
 if errors:
     st.error("\n".join(f"- {symbol} 抓取失敗:{msg}" for symbol, msg in errors.items()))
 
-tab_signal, tab_paper, tab_backtest = st.tabs(["訊號", "模擬交易", "回測"], key="tabs")
+try:
+    alerts = load_alerts()
+    alerts_error = None
+    records = {
+        symbol: alert_log.summarize(alerts[alerts["symbol"] == symbol], 24)
+        for symbol in config.SYMBOLS
+        if symbol in set(alerts["symbol"])
+    }
+except Exception as exc:
+    alerts, alerts_error, records = None, str(exc), {}
+
+tab_signal, tab_alerts, tab_paper, tab_backtest = st.tabs(
+    ["訊號", "通知成績單", "模擬交易", "回測"], key="tabs"
+)
 
 with tab_signal:
     if not evaluations:
@@ -710,16 +767,75 @@ with tab_signal:
             with right:
                 show_picker("histogram", ui.histogram(evaluations))
 
+        # 通知固定看 config.TIMEFRAME,其他時框的訊號和它不同,不標命中率
+        shown_records = records if timeframe == config.TIMEFRAME else {}
         with st.container(key="board"):
             left, right = st.columns([0.36, 0.64], gap="medium")
             with left, st.container(key="watchbox", height="stretch"):
-                show_picker("watchlist", ui.watchlist(evaluations, indicator_dfs), height="stretch")
+                show_picker(
+                    "watchlist", ui.watchlist(evaluations, indicator_dfs, shown_records), height="stretch"
+                )
             with right, st.container(key="detail"):
                 symbol = st.session_state["symbol"]
-                show_detail(symbol, evaluations[symbol], indicator_dfs[symbol], zone_map[symbol], timeframe)
+                show_detail(
+                    symbol, evaluations[symbol], indicator_dfs[symbol], zone_map[symbol], timeframe,
+                    shown_records.get(symbol),
+                )
 
         section("指標總表")
         show_table(evaluations, indicator_dfs)
+
+with tab_alerts:
+    st.html(
+        '<p class="lead"><b>LINE 通知後來對了幾次。</b><span>每發出一次「強烈做多」或「強烈做空」,'
+        "就記下 4 小時和 24 小時後的價格。做多之後漲、做空之後跌算對;"
+        "「隨便挑」是同一個標的任選一個時間、往同方向走的比例。"
+        "通知沒有明顯高過隨便挑,就不能當成進場訊號。</span></p>"
+    )
+    if alerts_error:
+        st.error(f"讀取通知紀錄失敗:{alerts_error}")
+    else:
+        day, soon = alert_log.summarize(alerts, 24), alert_log.summarize(alerts, 4)
+        st.html(
+            ui.kpis(
+                [
+                    ui.kpi("24 小時後方向對", f"{day['hit']:.0f}%", verdict(day["hit"], day["base"], day["done"])),
+                    ui.kpi("隨便挑", f"{day['base']:.0f}%", "任選一個時間,往同方向"),
+                    ui.kpi(
+                        "照通知做,平均每次", f"{ui.signed(day['average'], 2)}%", "抱 24 小時,未扣手續費",
+                        color=ui.tone(round(day["average"], 2)),
+                    ),
+                    ui.kpi(
+                        "已核對", str(day["done"]), f"另有 {day['waiting']} 次在等結果" if day["waiting"] else "",
+                        unit="次",
+                    ),
+                ],
+                big=True,
+            )
+        )
+
+        section("各標的:24 小時後方向對的比例")
+        st.html(ui.record_rows(records))
+
+        section("每一次通知")
+        everything = "全部"
+        picked = st.segmented_control(
+            "標的",
+            [everything, *records],
+            default=everything,
+            required=True,
+            format_func=ui.ticker,
+            label_visibility="collapsed",
+            key="alert_symbol",
+        )
+        show_alerts(alerts if picked == everything else alerts[alerts["symbol"] == picked])
+        st.caption(
+            f"從 {alerts['time'].iloc[0]:%Y-%m-%d} 開始記。漲跌是和通知當時的收盤價相比;"
+            f"4 小時後方向對 {soon['hit']:.0f}%,隨便挑 {soon['base']:.0f}%。"
+            f"股票({ui.tickers(config.DIGEST_SYMBOLS)})原本也是訊號一變就通知,"
+            "改成每天早上一則之後,只記早報裡的強烈訊號。"
+            "紀錄由排程每小時更新,這裡最多延遲約 5 分鐘。"
+        )
 
 with tab_paper:
     st.html(
@@ -854,9 +970,10 @@ with tab_backtest:
                 f"{hist['time'].iloc[-1]:%Y-%m-%d %H:%M}(台灣時間),共 {len(hist):,} 根已收盤 K 棒"
             )
 
-            alerts = backtest.simulate_alerts(hist, timeframe)
-            summary = backtest.alert_summary(alerts, hist, timeframe)
-            alert_kind = " LINE 通知" if timeframe == config.TIMEFRAME else "強烈訊號"
+            simulated = backtest.simulate_alerts(hist, bt_symbol, timeframe)
+            summary = backtest.alert_summary(simulated, hist, timeframe)
+            live_alerts = backtest.has_live_alerts(bt_symbol, timeframe)
+            alert_kind = " LINE 通知" if live_alerts else "強烈訊號"
 
             section(f"模擬{alert_kind}:方向對了幾次")
             _, last_title = horizons[-1]
@@ -887,8 +1004,9 @@ with tab_backtest:
                     f"只在台灣 08:00–23:59 檢查"
                     + (f"、冷卻 {config.ALERT_COOLDOWN_HOURS} 小時" if config.ALERT_COOLDOWN_HOURS > 0 else "")
                     + "。"
-                    if timeframe == config.TIMEFRAME
-                    else f"{timeframe} 沒有實際通知,這裡把分數絕對值 ≥ {config.ALERT_MIN_SCORE} 且標籤改變的那根當作一次訊號。"
+                    if live_alerts
+                    else f"{ui.ticker(bt_symbol)} 的 {timeframe} 訊號不會即時通知,"
+                    f"這裡把分數絕對值 ≥ {config.ALERT_MIN_SCORE} 且標籤改變的那根當作一次訊號。"
                 )
                 + "「方向對」是做多之後漲、做空之後跌;「隨便挑」是同期間全部 K 棒之後往同方向走的比例;"
                 "「順向中位數」是往訊號方向的漲跌,正的代表賺。"
@@ -908,20 +1026,20 @@ with tab_backtest:
                 "才代表標籤對方向有幫助;差不多就代表和隨便挑一樣。"
             )
 
-            with st.expander(f"每一次模擬{alert_kind}({len(alerts)} 次,新到舊)"):
-                if alerts.empty:
+            with st.expander(f"每一次模擬{alert_kind}({len(simulated)} 次,新到舊)"):
+                if simulated.empty:
                     st.caption("這段期間沒有。")
                 else:
                     table = pd.DataFrame(
                         {
-                            "時間": alerts["time"].dt.strftime("%Y-%m-%d %H:%M"),
-                            "訊號": alerts["label"],
-                            "分數": alerts["score"],
-                            "收盤價": alerts["close"].map(formatting.format_price),
+                            "時間": simulated["time"].dt.strftime("%Y-%m-%d %H:%M"),
+                            "訊號": simulated["label"],
+                            "分數": simulated["score"],
+                            "收盤價": simulated["close"].map(formatting.format_price),
                         }
                     )
                     for bars, title in horizons:
-                        signed = alerts[f"ret_{bars}"] * alerts["direction"] * 100
+                        signed = simulated[f"ret_{bars}"] * simulated["direction"] * 100
                         table[f"{title}(順向)"] = signed.map(
                             lambda v: "等結果" if pd.isna(v) else f"{v:+.2f}%"
                         )

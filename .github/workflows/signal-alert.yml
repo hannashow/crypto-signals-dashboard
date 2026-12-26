@@ -11,17 +11,19 @@ on:
     - cron: "37 * * * *"
   workflow_dispatch:  # 也可在 Actions 頁面手動觸發測試
 
-# 同一時間只跑一個:cron-job.org 重送或手動觸發撞在一起時,兩個執行會讀到
-# 同一份交易狀態,各自開倉,造成重複下單。排隊執行即可,不取消進行中的那個。
-concurrency:
-  group: signal-alert
-  cancel-in-progress: false
-
 jobs:
   check:
     runs-on: ubuntu-latest
+    # 同一時間只跑一個:cron-job.org 重送或手動觸發撞在一起時,兩個執行會讀到
+    # 同一份交易狀態,各自開倉,造成重複下單。排隊執行即可,不取消進行中的那個。
+    # 只限制這個 job:下面的 digest-timer 會等很久,不能讓它佔住整個佇列
+    concurrency:
+      group: signal-alert
+      cancel-in-progress: false
     permissions:
-      contents: write   # 推送交易紀錄到 trade-log 分支
+      contents: write   # 推送交易紀錄與通知成績單到 trade-log 分支
+    outputs:
+      digest_at: ${{ steps.digest.outputs.digest_at }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +37,7 @@ jobs:
       # 用 cache 保存上次通知過的訊號狀態,避免同一訊號重複通知。
       # 每次執行寫入新的 cache key,restore-keys 以前綴比對取回最近一次的狀態。
       - name: 還原訊號狀態
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .alert_state.json
           key: alert-state-${{ github.run_id }}
@@ -60,6 +62,14 @@ jobs:
             git show origin/trade-log:trade_log.json > "$RUNNER_TEMP/seed.json"               && mv "$RUNNER_TEMP/seed.json" .trade_state.json               && echo "已由 trade-log 分支還原交易狀態"
           fi
 
+      # 通知成績單只存在 trade-log 分支。分支上還沒有這個檔時,用 repo 裡的起始資料;
+      # 分支讀取失敗則不建檔,程式這次就不更新成績單,才不會用舊資料蓋掉分支上的紀錄
+      - name: 取回通知成績單
+        run: |
+          if git fetch --depth=1 origin trade-log; then
+            git show origin/trade-log:alert_log.json > alert_log.json || cp alert_log_seed.json alert_log.json
+          fi
+
       - name: 檢查訊號並通知
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
@@ -68,6 +78,15 @@ jobs:
           TRADE_MODE: ${{ vars.TRADE_MODE }}
         run: python check_signals.py
 
+      # LINE 送出後馬上存,不等整個 job 結束:後面推送紀錄若失敗,狀態仍已存好,
+      # 下一次執行才不會把同一則通知再發一遍。檢查那步失敗時不會執行到這裡
+      - name: 儲存訊號狀態
+        if: hashFiles('.alert_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .alert_state.json
+          key: alert-state-${{ github.run_id }}
+
       - name: 儲存自動交易狀態
         if: always() && hashFiles('.trade_state.json') != ''
         uses: actions/cache/save@v4
@@ -75,11 +94,16 @@ jobs:
           path: .trade_state.json
           key: trade-state-${{ github.run_id }}
 
-      # 儀表板從這個分支讀交易紀錄。用獨立分支而不是 master:
-      # 交易紀錄的 commit 不會混進程式的歷史,也不會觸發 Streamlit 重新部署。
-      # 內容沒變就不 commit —— 紀錄檔不含訊號標籤,只有開平倉時才會變。
-      - name: 交易紀錄推到 trade-log 分支
-        if: always() && hashFiles('trade_log.json') != ''
+      - name: 查一小時內有沒有股票早報要發
+        id: digest
+        run: python -c "import check_signals; print('digest_at=' + check_signals.digest_wait())" >> "$GITHUB_OUTPUT"
+
+      # 儀表板從這個分支讀交易紀錄與通知成績單。用獨立分支而不是 master:
+      # 紀錄的 commit 不會混進程式的歷史,也不會觸發 Streamlit 重新部署。
+      # 內容沒變就不 commit —— 交易紀錄只有開平倉時才會變,成績單只有發出通知
+      # 或通知滿 4 小時、24 小時的時候才會變。
+      - name: 交易紀錄與通知成績單推到 trade-log 分支
+        if: always() && hashFiles('trade_log.json', 'alert_log.json') != ''
         run: |
           set -e
           git config user.name "github-actions[bot]"
@@ -92,12 +116,33 @@ jobs:
             git -C "$dir" checkout --orphan trade-log
             git -C "$dir" rm -rfq .
           fi
-          cp trade_log.json "$dir/trade_log.json"
+          for file in trade_log.json alert_log.json; do
+            if [ -f "$file" ]; then cp "$file" "$dir/"; fi
+          done
           cd "$dir"
-          git add trade_log.json
+          git add -A
           if git diff --cached --quiet; then
-            echo "交易紀錄沒有變動"
+            echo "紀錄沒有變動"
             exit 0
           fi
-          git commit -qm "模擬交易紀錄更新"
+          git commit -qm "模擬交易紀錄與通知成績單更新"
           git push origin trade-log
+
+  # 股票早報要在 config.DIGEST_TIME(08:55)送出,但 cron-job.org 每小時第 2 分才觸發,
+  # GitHub 內建排程又經常漏跑,所以由 08:02 那次執行等到時間,再觸發一次上面的檢查。
+  # 這裡失敗也不會漏發:09:02 那次執行會補上
+  digest-timer:
+    needs: check
+    if: needs.check.outputs.digest_at != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write   # 觸發 workflow
+    steps:
+      - name: 等到早報時間再執行一次
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST_AT: ${{ needs.check.outputs.digest_at }}
+        run: |
+          wait=$(( $(TZ=Asia/Taipei date -d "$DIGEST_AT" +%s) - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          gh workflow run signal-alert.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"

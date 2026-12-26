@@ -97,14 +97,19 @@ def label_stats(hist: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     return pd.DataFrame(rows).set_index("標籤")
 
 
-def simulate_alerts(hist: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-    """依 check_signals.py 的通知規則,找出這段期間會發出的通知。
+def has_live_alerts(symbol: str, timeframe: str) -> bool:
+    """這個標的在這個時框,是不是訊號一有變化就會發 LINE。"""
+    return timeframe == config.TIMEFRAME and symbol in config.ALERT_SYMBOLS
+
+
+def simulate_alerts(hist: pd.DataFrame, symbol: str, timeframe: str) -> pd.DataFrame:
+    """依 check_signals.py 的即時通知規則,找出這段期間會發出的通知。
 
     規則與 check_signals.py 相同:分數絕對值達 ALERT_MIN_SCORE、標籤和上次檢查
-    不同、不在冷卻內。通知用的時框(config.TIMEFRAME)另外套用排程只在台灣
-    08:00–23:59 執行的限制;其他時框沒有實際通知,視為每根都檢查。
+    不同、不在冷卻內,而且只在台灣 08:00–23:59 檢查。
+    沒有即時通知的標的與時框不受時段限制,每根都檢查。
     """
-    checked_hours = timeframe == config.TIMEFRAME
+    checked_hours = has_live_alerts(symbol, timeframe)
     cooldown = pd.Timedelta(hours=config.ALERT_COOLDOWN_HOURS)
     active = None
     last_sent = None  # (標籤, K 棒時間)
