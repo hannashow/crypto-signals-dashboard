@@ -1,5 +1,17 @@
 {
-  "positions": {},
+  "positions": {
+    "ETH/USDT": {
+      "side": "short",
+      "qty": 0.01957905041605482,
+      "entry_price": 1532.25,
+      "entry_time": "2026-12-30T03:02:35.568763+08:00",
+      "entry_bar": "2026-12-30T03:00:00+08:00",
+      "stop": 1593.54,
+      "margin": 10.0,
+      "leverage": 3,
+      "entry_fee": 0.018
+    }
+  },
   "trades": [
     {
       "symbol": "ETH/USDT",
@@ -299,7 +311,10 @@
       "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": [],
+  "pending": [
+    "03:02 🔴 開空 ETH/USDT @ 1,532.25",
+    "　保證金 10 USDT × 3 倍｜停損 1,593.54"
+  ],
   "breakout": {
     "started": "2026-12-24T00:02:44.758230+08:00",
     "positions": {},
