@@ -322,10 +322,7 @@
       "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": [
-    "07:02 🟢 開多 BTC/USDT @ 49,677.90",
-    "　保證金 10 USDT × 3 倍｜停損 47,690.78"
-  ],
+  "pending": [],
   "breakout": {
     "started": "2026-12-24T00:02:44.758230+08:00",
     "positions": {},
