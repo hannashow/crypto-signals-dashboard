@@ -1,17 +1,5 @@
 {
-  "positions": {
-    "ETH/USDT": {
-      "side": "long",
-      "qty": 0.018618044608834882,
-      "entry_price": 1611.34,
-      "entry_time": "2027-01-01T23:02:33.424982+08:00",
-      "entry_bar": "2027-01-01T23:00:00+08:00",
-      "stop": 1546.8863999999999,
-      "margin": 10.0,
-      "leverage": 3,
-      "entry_fee": 0.018
-    }
-  },
+  "positions": {},
   "trades": [
     {
       "symbol": "ETH/USDT",
@@ -331,9 +319,23 @@
       "exit_time": "2027-01-01T23:02:33.424982+08:00",
       "pnl": -0.4678242317006153,
       "reason": "Chandelier Exit 翻向"
+    },
+    {
+      "symbol": "ETH/USDT",
+      "side": "long",
+      "qty": 0.018618044608834882,
+      "entry_price": 1611.34,
+      "entry_time": "2027-01-01T23:02:33.424982+08:00",
+      "exit_price": 1570.65,
+      "exit_time": "2027-01-02T06:02:30.958501+08:00",
+      "pnl": -0.7931136941924081,
+      "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": [],
+  "pending": [
+    "06:02 ❌ 平多 ETH/USDT @ 1,570.65(Chandelier Exit 翻向)",
+    "　進場 1,611.34｜損益 -0.79 USDT"
+  ],
   "breakout": {
     "started": "2026-12-24T00:02:44.758230+08:00",
     "positions": {},
