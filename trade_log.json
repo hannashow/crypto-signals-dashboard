@@ -344,12 +344,7 @@
       "reason": "Chandelier Exit 翻向"
     }
   ],
-  "pending": [
-    "06:02 ❌ 平多 ETH/USDT @ 1,570.65(Chandelier Exit 翻向)",
-    "　進場 1,611.34｜損益 -0.79 USDT",
-    "07:02 🔴 開空 BTC/USDT @ 47,499.70",
-    "　保證金 10 USDT × 3 倍｜停損 49,399.69"
-  ],
+  "pending": [],
   "breakout": {
     "started": "2026-12-24T00:02:44.758230+08:00",
     "positions": {},
